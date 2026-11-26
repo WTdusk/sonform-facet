@@ -1,0 +1,64 @@
+# SONFORM Facet
+
+**中文** · [English](#english)
+
+SONFORM Facet 是 WTdusk 开发的六弦物理建模电吉他音源。默认调弦从六弦到一弦为 **F2–A2–C3–G3–C4–E4**，每根弦可演奏到 24 品。音源实时合成弦振动，输出干净的 DI 信号，可在后面接入音箱和箱体模拟。
+
+[下载 Windows x64 版](https://github.com/WTdusk/sonform-facet/releases/latest) · [源码许可](LICENSE.md)
+
+## 安装与上手
+
+1. 下载并完整解压 Windows x64 ZIP。
+2. **VST3**：将整个 `SONFORM Facet.vst3` 文件夹复制到宿主扫描的 VST3 目录，例如 `C:\Program Files\Common Files\VST3`。重新扫描插件后，在乐器轨道加载 **SONFORM: Facet**。
+3. **独立版**：运行 `SONFORM Facet.exe`，在 Settings 选择音频设备和 MIDI 输入。也可直接用界面键盘试听。
+
+## 演奏
+
+- **键盘**：默认通道 1 自动选弦，通道 2–7 可指定六弦至一弦。选择 **Melody first** 时，仍按住前音的短音程连奏优先留在原弦。
+- **吉他控制器**：在 **TUNING & CC** 打开 **MIDI Guitar**，按配置用通道 1–6 逐弦输入。可以反转通道顺序，并设置与控制器一致的弯音范围和调弦。
+- **连奏**：在指定弦上重叠两个不同音高，即可击弦、勾弦或滑弦。松开高音会回到仍按住的低品。
+- **扫弦**：打开 **Strum mode**，按住和弦后下扫或上扫。可以调节扫弦时长，也可以选用局部弦区。
+- **音色**：调节桥位和颈位拾音器混合、掌根闷音与手位。桥档使用拟合的模态参数，颈档按拾音位置计算。
+
+| MIDI 音符号 | 功能 |
+| --- | --- |
+| 19 / 20 | 下一次指定弦连奏采用击勾 / 滑音 |
+| 21 / 22 | 按所选弦区下扫 / 上扫 |
+| 24 / 25 | 持续采用击勾 / 滑音 |
+| 26 / 27 / 28 | 延音 / 掌根闷音 / 点弦 |
+| 29 / 30–35 | 自动选弦 / 锁定六弦至一弦 |
+
+扫弦模式下，MIDI 0–13 也能按指定弦区触发。每对键依次为下扫、上扫，弦区依次为 6–4、5–3、4–2、3–1、6–3、5–2、4–1。以 MIDI 音符号为准，宿主的八度标签可能不同。
+
+## 从源码构建
+
+Windows x64 需要 CMake 3.22 或更新版本，以及带「使用 C++ 的桌面开发」工作负载的 Visual Studio。以下命令在开发者终端运行。仓库包含 JUCE 9.0.2 和模型参数，构建和运行直接使用仓库内的源码与参数。
+
+```powershell
+cmake -S . -B build -A x64
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+VST3 和独立版位于 `build/TelecasterFACGCE_artefacts/Release/`。仅构建 DSP 检查时，在配置命令中添加 `-DGUITAR_PLUGIN=OFF`。
+
+项目源码采用 [GNU AGPL-3.0-only](LICENSE.md)。随附的 [JUCE](JUCE-9.0.2/LICENSE.md) 使用其 AGPLv3 许可选项，第三方代码保留各自的许可声明。
+
+## English
+
+SONFORM Facet is a physically modeled six-string electric guitar by WTdusk. Its default tuning is **F2–A2–C3–G3–C4–E4** from low to high, with 24 frets per string. It synthesizes string vibration in real time and sends a clean DI signal for use with your preferred amp and cabinet simulation.
+
+[Download for Windows x64](https://github.com/WTdusk/sonform-facet/releases/latest)
+
+### Install and play
+
+- **VST3** — Extract the ZIP and copy the entire `SONFORM Facet.vst3` bundle to your DAW’s VST3 folder. Rescan and load **SONFORM: Facet** on an instrument track.
+- **Standalone** — Run `SONFORM Facet.exe`. Select your audio device and MIDI input in Settings, or use the on-screen keyboard.
+- **MIDI** — Channel 1 selects strings automatically. Channels 2–7 address the low through high strings individually. Enable **MIDI Guitar** for six-channel controllers, with configurable string order, tuning, and bend range.
+- **Performance** — Overlap notes on a string for hammer-ons, pull-offs, or slides. Use MIDI notes 26–28 for sustain, palm mute, and tapping. Enable **Strum mode**, hold a chord, and trigger downstrokes or upstrokes with notes 21 and 22.
+
+### Build and license
+
+The PowerShell commands above build both formats and run the DSP and editor checks. Use CMake 3.22+ and Visual Studio with the Desktop development with C++ workload. JUCE 9.0.2 and the synthesis parameters are included in the repository.
+
+SONFORM Facet is distributed under [GNU AGPL-3.0-only](LICENSE.md). [JUCE](JUCE-9.0.2/LICENSE.md) is used under its AGPLv3 option. Bundled third-party code retains its license notices.
