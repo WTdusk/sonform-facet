@@ -1,0 +1,14 @@
+{
+  "model": "D'Addario EXL110 XL Nickel Wound Regular Light 10-46",
+  "source": "https://www.daddario.com/en-ca/products/exl110-xl-nickel-wound-electric-guitar-strings-regular-light-10-46",
+  "concert_a_hz": 440,
+  "tension_basis": "Manufacturer nominal values in pounds-force",
+  "strings": [
+    {"string": 6, "open_note": "E2", "midi": 40, "frequency_hz": 82.4069, "gauge_in": 0.046, "tension_lbf": 16.9, "construction": "nickel-wound"},
+    {"string": 5, "open_note": "A2", "midi": 45, "frequency_hz": 110.0000, "gauge_in": 0.036, "tension_lbf": 19.0, "construction": "nickel-wound"},
+    {"string": 4, "open_note": "D3", "midi": 50, "frequency_hz": 146.8324, "gauge_in": 0.026, "tension_lbf": 18.4, "construction": "nickel-wound"},
+    {"string": 3, "open_note": "G3", "midi": 55, "frequency_hz": 195.9977, "gauge_in": 0.017, "tension_lbf": 16.6, "construction": "plain-steel"},
+    {"string": 2, "open_note": "B3", "midi": 59, "frequency_hz": 246.9417, "gauge_in": 0.013, "tension_lbf": 15.4, "construction": "plain-steel"},
+    {"string": 1, "open_note": "E4", "midi": 64, "frequency_hz": 329.6276, "gauge_in": 0.010, "tension_lbf": 16.2, "construction": "plain-steel"}
+  ]
+}

@@ -1,0 +1,5 @@
+#pragma once
+struct StringSpec { int midi; double gauge, tension; };
+inline constexpr StringSpec strings[] = {
+@rows@
+};
