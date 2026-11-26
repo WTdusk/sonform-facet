@@ -11,6 +11,17 @@ struct TeleAttack { short phase, gainDelta; }; // radians and linear gain offset
 
 class Telecaster
 {
+public:
+    static constexpr int firstEditorChannel = 17;
+    static constexpr int lastInputChannel = firstEditorChannel + 5;
+    struct Expression
+    {
+        double bend = 1;
+        float pressure = 0;
+        float timbre = 0;
+    };
+
+private:
     enum class Articulation { hostControl, sustain, palmMute, tapping };
     enum class LegatoMode { off, hammerPull, slide };
     struct FretResponse { double brightness, lateLevel, hammer, pull; };
@@ -33,7 +44,7 @@ class Telecaster
     {
         std::complex<double> wave{}, step{};
         double neckDelta = 0, slideStart = 0, slideTarget = 0;
-        double frequency = 0, decay = 0, attackDelta = 0;
+        double frequency = 0, decay = 0, attackDelta = 0, expressionGain = 1;
     };
     struct Voice
     {
@@ -48,6 +59,9 @@ class Telecaster
         float nextSlideMs = 0; // Zero requests a hammer/pull, positive requests a slide.
         bool dedicated = false;
         bool held = false;
+        bool expressive = false, pedalHeld = false;
+        Expression expression;
+        double timbre = 0;
         Articulation articulation = Articulation::hostControl;
         std::array<float, 25> pressed{}; // Per-fret velocities on a dedicated string channel.
         double envelope = 0;
@@ -62,19 +76,20 @@ class Telecaster
         double lastSignal = 0, retriggerTail = 0;
     };
     std::array<Voice, 6> voices{};
-    std::array<double, 16> bends{};
-    std::array<int, 16> wheelValues{};
+    std::array<double, lastInputChannel> bends{};
+    std::array<int, lastInputChannel> wheelValues{};
+    Expression zoneExpression;
     int bendRange = 2;
     std::array<int, 6> openMidi{41, 45, 48, 55, 60, 64};
     double rate = 48000, release = 1, retriggerDecay = 1;
-    double attackDecay = 1, pullDecay = 1, onsetStep = 1;
+    double attackDecay = 1, pullDecay = 1, onsetStep = 1, timbreStep = 1;
     float mute = 0, slideMs = 0;
     int handPosition = 0;
     Articulation selected = Articulation::hostControl;
     int lockedString = -1;
     bool melodyFirst = false;
     struct LastMelodyNote { int string = -1; uint64_t sample = 0; };
-    std::array<LastMelodyNote, 16> lastMelody{};
+    std::array<LastMelodyNote, lastInputChannel> lastMelody{};
     uint64_t sampleClock = 0;
     LegatoMode legato = LegatoMode::hammerPull;
     struct StrumNote
@@ -179,16 +194,32 @@ class Telecaster
     {
         for (auto& mode : v.modes)
         {
-            double hz = mode.frequency * bends[v.channel - 1];
+            const double hz = mode.frequency * bendFor(v);
             // Bridge contact leaves a pitched thump after the bright pick transient.
             double damping = mode.decay;
             if (v.articulation == Articulation::palmMute)
                 damping += 16 + .035 * hz;
             else if (v.articulation == Articulation::hostControl)
                 damping += mute * (10 + .008 * hz);
+            if (v.expressive)
+            {
+                const float pressure = std::min(1.f, v.expression.pressure + zoneExpression.pressure);
+                damping += pressure * (4 + .006 * hz);
+                mode.expressionGain = std::clamp((.49 * rate - hz) / (.04 * rate), 0., 1.);
+            }
             mode.step = std::polar(std::exp(-damping / rate), 6.283185307179586 * hz / rate);
-            if (hz >= .49 * rate) mode.wave = {};
+            if (!v.expressive && hz >= .49 * rate) mode.wave = {};
         }
+    }
+
+    double bendFor(const Voice& v) const noexcept
+    {
+        return v.expressive ? v.expression.bend * zoneExpression.bend : bends[v.channel - 1];
+    }
+
+    double mpeTimbre(const Voice& v) const noexcept
+    {
+        return std::clamp(v.expression.timbre + zoneExpression.timbre, -1.f, 1.f);
     }
 
     void changeFret(Voice& v, int string, int note, float velocity)
@@ -328,6 +359,7 @@ public:
         if (voice.note < newOpen || voice.note > newOpen + 24)
         {
             voice.held = false;
+            voice.pedalHeld = false;
             voice.pressed.fill(0);
         }
     }
@@ -366,8 +398,7 @@ public:
         out.held = v.held;
         if (v.held) out.pressedMask |= (1u << static_cast<unsigned>(out.activeFret));
         out.level = std::clamp(static_cast<float>(std::abs(v.lastSignal) * 2.8 + (v.held ? 0.16 : 0.0) * v.envelope), 0.f, 1.f);
-        if (v.channel >= 1 && v.channel <= 16)
-            out.bendSemitones = static_cast<float>(12.0 * std::log2(bends[static_cast<size_t>(v.channel - 1)]));
+        out.bendSemitones = static_cast<float>(12.0 * std::log2(bendFor(v)));
         if (v.slideLength > 0 && v.slideFromNote >= baseOpen)
         {
             out.slideFromFret = std::clamp(v.slideFromNote - baseOpen, 0, 24);
@@ -375,7 +406,7 @@ public:
         }
         return out;
     }
-    void reset() { lastMelody = {}; sampleClock = 0; lockedString = -1; voices = {}; chord = {}; stroke = {}; bends.fill(1); wheelValues.fill(8192); slideMs = 0; selected = Articulation::hostControl; legato = LegatoMode::hammerPull; }
+    void reset() { lastMelody = {}; sampleClock = 0; lockedString = -1; voices = {}; chord = {}; stroke = {}; bends.fill(1); wheelValues.fill(8192); zoneExpression = {}; slideMs = 0; selected = Articulation::hostControl; legato = LegatoMode::hammerPull; }
     void prepare(double sampleRate)
     {
         rate = sampleRate;
@@ -400,6 +431,7 @@ public:
         pullDecay = std::exp(-1 / (.021 * rate));
         onsetStep = 1 / (.001 * rate);
         retriggerDecay = std::exp(-1 / (.0015 * rate));
+        timbreStep = 1 - std::exp(-1 / (.008 * rate));
         reset();
     }
     void setMute(float amount)
@@ -422,7 +454,76 @@ public:
         wheelValues[channel - 1] = value;
         const double fraction = (value - 8192) / (value < 8192 ? 8192.0 : 8191.0);
         bends[channel - 1] = std::exp2(fraction * bendRange / 12.0);
-        for (auto& v : voices) if (v.note >= 0 && v.channel == channel) tune(v);
+        for (auto& v : voices) if (v.note >= 0 && v.channel == channel && !v.expressive) tune(v);
+    }
+
+    int mpeNoteOn(int channel, int note, float velocity, const Expression& expression, int target = -1)
+    {
+        int best = -1, cost = 10000;
+        for (int s = 0; s < 6; ++s)
+        {
+            if (target >= 0 && s != target) continue;
+            const int fret = note - openMidi[s];
+            if (fret < 0 || fret > 24) continue;
+            const auto& v = voices[s];
+            const bool retrigger = v.expressive && v.held && v.channel == channel && v.note == note;
+            const int score = fretCost(fret) + (retrigger ? -256 : v.held && v.note >= 0 ? 128 : 0);
+            if (score < cost) { best = s; cost = score; }
+        }
+        if (best < 0) return -1;
+        auto& v = voices[best];
+        v.dedicated = false;
+        v.pressed.fill(0);
+        pluck(best, channel, note, velocity, selected, &expression);
+        return best;
+    }
+
+    void mpeNoteOff(int channel, int note, bool sustain)
+    {
+        for (auto& v : voices)
+            if (v.expressive && v.note >= 0 && v.held && !v.pedalHeld
+                && (channel == 0 || v.channel == channel) && (note < 0 || v.note == note))
+            {
+                v.pedalHeld = sustain;
+                v.held = sustain;
+            }
+    }
+
+    void releaseMpePedal()
+    {
+        for (auto& v : voices)
+            if (v.pedalHeld) v.pedalHeld = v.held = false;
+    }
+
+    void updateMpeExpression(int channel, const Expression& expression)
+    {
+        for (auto& v : voices)
+        {
+            // After key-up, controller changes belong to the next note.
+            if (!v.expressive || v.note < 0 || !v.held || v.pedalHeld || v.channel != channel) continue;
+            const bool retune = expression.bend != v.expression.bend || expression.pressure != v.expression.pressure;
+            v.expression = expression;
+            if (retune) tune(v);
+        }
+    }
+
+    void setMpeZoneExpression(const Expression& expression)
+    {
+        const bool retune = expression.bend != zoneExpression.bend || expression.pressure != zoneExpression.pressure;
+        zoneExpression = expression;
+        if (retune)
+            for (auto& v : voices)
+                if (v.expressive && v.note >= 0) tune(v);
+    }
+
+    void silenceMpeNotes(int channel)
+    {
+        for (auto& v : voices)
+            if (v.expressive && (channel == 0 || v.channel == channel))
+            {
+                v.pedalHeld = v.held = false;
+                v.note = -1;
+            }
     }
     void off(int channel, int note, float releaseVelocity = 0)
     {
@@ -462,6 +563,7 @@ public:
         {
             v.note = -1;
             v.held = false;
+            v.pedalHeld = false;
             v.pressed.fill(0);
         }
     }
@@ -586,7 +688,8 @@ public:
     }
 
 private:
-    void pluck(int string, int channel, int note, float velocity, Articulation articulation)
+    void pluck(int string, int channel, int note, float velocity, Articulation articulation,
+               const Expression* expression = nullptr)
     {
         auto& v = voices[string];
         v.slideLength = 0;
@@ -596,6 +699,13 @@ private:
         v.note = note;
         v.channel = channel;
         v.held = true;
+        v.pedalHeld = false;
+        v.expressive = expression != nullptr;
+        if (expression != nullptr)
+        {
+            v.expression = *expression;
+            v.timbre = mpeTimbre(v);
+        }
         v.articulation = articulation;
         v.envelope = 1;
         v.remaining = static_cast<int>(rate * 20);
@@ -700,6 +810,7 @@ public:
                 }
             }
             double signal = 0;
+            if (v.expressive) v.timbre += timbreStep * (mpeTimbre(v) - v.timbre);
             if (v.age == v.contourBoundary)
             {
                 ++v.contourFrame;
@@ -722,6 +833,11 @@ public:
                 {
                     amplitude *= v.contourGain[h];
                     v.contourGain[h] += v.contourStep[h];
+                }
+                if (v.expressive)
+                {
+                    const double harmonicWeight = std::min(1., h / 12.);
+                    amplitude *= mode.expressionGain * (1 + v.timbre * harmonicWeight * .65);
                 }
                 signal += mode.wave.imag() * amplitude * (1 + pickup * mode.neckDelta);
                 mode.wave *= mode.step;

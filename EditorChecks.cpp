@@ -1,5 +1,6 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "GuitarEditor.h"
+#include "FacetMpe.h"
 #include <iostream>
 #include <chrono>
 
@@ -19,6 +20,201 @@ static T* findControl(juce::Component& parent, const juce::String& name)
         if (auto* match = findControl<T>(*child, name)) return match;
     }
     return nullptr;
+}
+
+static bool checkMpeRouting()
+{
+    Telecaster guitar;
+    guitar.prepare(48000);
+    FacetMpe mpe;
+    mpe.reset(48);
+    auto send = [&](const juce::MidiMessage& msg) { mpe.handleExpression(guitar, msg); };
+    auto bend = [&](int string, double expected)
+    {
+        return std::abs(guitar.stringView(string).bendSemitones - expected) < .01;
+    };
+    auto cc = [&](int ch, int controller, int value)
+    {
+        send(juce::MidiMessage::controllerEvent(ch, controller, value));
+    };
+    auto rpn = [&](int ch, int parameter, int value)
+    {
+        cc(ch, 101, 0);
+        cc(ch, 100, parameter);
+        cc(ch, 6, value);
+    };
+
+    cc(1, 64, 127);
+    send(juce::MidiMessage::pitchWheel(16, 9216));
+    const int low = mpe.noteOn(guitar, juce::MidiMessage::noteOn(16, 41, .8f));
+    const int high = mpe.noteOn(guitar, juce::MidiMessage::noteOn(2, 64, .8f));
+    if (low != 0 || high != 5 || !bend(low, 6) || !bend(high, 0)) return false;
+    rpn(2, 0, 12);
+    if (!bend(low, 1.5) || !bend(high, 0)) return false;
+    mpe.noteOff(guitar, juce::MidiMessage::noteOff(16, 41));
+    send(juce::MidiMessage::pitchWheel(16, 8192));
+    if (!guitar.stringView(low).held || !bend(low, 1.5)) return false;
+    const int next = mpe.noteOn(guitar, juce::MidiMessage::noteOn(16, 45, .8f));
+    if (next != 1 || !bend(next, 0)) return false;
+    send(juce::MidiMessage::pitchWheel(1, 16383));
+    if (!bend(low, 3.5) || !bend(high, 2) || !bend(next, 2)) return false;
+    cc(1, 64, 0);
+    if (guitar.stringView(low).held || !guitar.stringView(next).held) return false;
+    rpn(1, 6, 4);
+    if (mpe.isMember(16) || !mpe.isMember(5) || guitar.stringView(next).activeFret >= 0) return false;
+    send(juce::MidiMessage::pitchWheel(2, 9216));
+    const int restarted = mpe.noteOn(guitar, juce::MidiMessage::noteOn(2, 41, .8f));
+    if (restarted != 0 || !bend(restarted, 6)) return false;
+
+    // A late Note Off for a replaced fret must leave the new note sounding.
+    const int higherFret = mpe.noteOn(guitar, juce::MidiMessage::noteOn(2, 43, .8f), 0);
+    mpe.noteOff(guitar, juce::MidiMessage::noteOff(2, 41));
+    if (higherFret != 0 || !guitar.stringView(0).held || guitar.stringView(0).activeFret != 2) return false;
+    cc(1, 64, 127);
+    cc(1, 123, 0);
+    if (!guitar.stringView(0).held || !bend(0, 6)) return false;
+    cc(1, 64, 0);
+    if (guitar.stringView(0).held) return false;
+    cc(1, 120, 0);
+    if (guitar.stringView(0).activeFret >= 0) return false;
+    if (mpe.noteOn(guitar, juce::MidiMessage::noteOn(2, 41, .8f), 0) != 0 || !bend(0, 6)) return false;
+
+    // Six playable strings must stay independent even with aggressive hand-position scoring.
+    mpe.panic(guitar);
+    mpe.reset(48);
+    guitar.setHandPosition(20);
+    for (int s = 0; s < 6; ++s)
+        mpe.noteOn(guitar, juce::MidiMessage::noteOn(s + 8, 64, .8f));
+    for (int s = 0; s < 6; ++s)
+        if (!guitar.stringView(s).held) return false;
+    return true;
+}
+
+static bool checkMpeProcessor(juce::AudioProcessor& processor, juce::TextButton& mpeMode)
+{
+    using Message = juce::MidiMessage;
+    auto render = [&](int changedChannel, bool applyPressure, int timbre)
+    {
+        processor.reset();
+        juce::AudioBuffer<float> audio(2, 2048);
+        juce::MidiBuffer midi;
+        midi.addEvent(Message::noteOn(16, 41, .8f), 32);
+        if (applyPressure) midi.addEvent(Message::channelPressureChange(changedChannel, 127), 192);
+        if (timbre >= 0) midi.addEvent(Message::controllerEvent(changedChannel, 74, timbre), 192);
+        processor.processBlock(audio, midi);
+        return audio;
+    };
+    auto difference = [](const auto& a, const auto& b, int start, int end)
+    {
+        float max = 0;
+        for (int i = start; i < end; ++i)
+            max = std::max(max, std::abs(a.getSample(0, i) - b.getSample(0, i)));
+        return max;
+    };
+
+    if (!processor.supportsMPE() || mpeMode.getToggleState()) return false;
+    mpeMode.setToggleState(true, juce::sendNotificationSync);
+    if (mpeMode.getButtonText() != "MPE: ON") return false;
+    const auto dry = render(16, false, -1);
+    const auto pressure = render(16, true, -1);
+    const auto timbre = render(16, false, 0);
+    const auto other = render(2, true, 0);
+    const auto global = render(1, true, 0);
+    if (dry.getMagnitude(0, 32) != 0 || dry.getMagnitude(32, 2016) == 0
+        || difference(dry, pressure, 0, 192) != 0 || difference(dry, pressure, 192, 2048) < .00001f
+        || difference(dry, timbre, 192, 2048) < .00001f || difference(dry, global, 192, 2048) < .00001f
+        || difference(dry, other, 0, 2048) != 0)
+        return false;
+
+    juce::MemoryBlock saved;
+    processor.getStateInformation(saved);
+    std::unique_ptr<juce::AudioProcessor> restored(createPluginFilter());
+    restored->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    bool enabled = false;
+    for (auto* param : restored->getParameters())
+        if (auto* id = dynamic_cast<juce::AudioProcessorParameterWithID*>(param); id && id->paramID == "mpe")
+            enabled = param->getValue() == 1;
+    mpeMode.setToggleState(false, juce::sendNotificationSync);
+    processor.reset();
+    return enabled;
+}
+
+static bool checkMpePerString(juce::AudioProcessor& processor, juce::TextButton& mpeMode,
+                              guitar_ui::SettingsSubpage& settings)
+{
+    auto* fixed = findControl<juce::TextButton>(settings, "MPE Per String");
+    auto* order = findControl<juce::TextButton>(settings, "Ch 1 = low string");
+    if (!fixed || !order || fixed->isVisible() || fixed->getToggleState()) return false;
+
+    auto plays = [&](int channel, int note)
+    {
+        processor.reset();
+        juce::AudioBuffer<float> audio(2, 256);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(channel, note, .8f), 0);
+        processor.processBlock(audio, midi);
+        return audio.getMagnitude(0, audio.getNumSamples()) > .00001f;
+    };
+    auto syncUi = [&] { settings.syncState(FretboardSnapshot{}, 0, 0); };
+    mpeMode.setToggleState(true, juce::sendNotificationSync);
+    syncUi();
+    if (!fixed->isVisible() || order->isEnabled() || !plays(8, 41)) return false;
+    fixed->setToggleState(true, juce::sendNotificationSync);
+    syncUi();
+    if (!order->isEnabled() || order->getButtonText() != "Ch 2 = low string"
+        || !plays(2, 88) || plays(2, 41) || !plays(7, 41) || plays(8, 41)) return false;
+
+    juce::AudioBuffer<float> beforeSwitch(2, 256);
+    juce::MidiBuffer pedal;
+    pedal.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+    pedal.addEvent(juce::MidiMessage::noteOn(2, 88, .8f), 0);
+    processor.processBlock(beforeSwitch, pedal);
+    if (beforeSwitch.getMagnitude(0, 256) <= .00001f) return false;
+    order->setToggleState(true, juce::sendNotificationSync);
+    juce::AudioBuffer<float> afterSwitch(2, 256);
+    juce::MidiBuffer empty;
+    processor.processBlock(afterSwitch, empty);
+    if (afterSwitch.getMagnitude(192, 64) > .00001f) return false;
+
+    // A pedal pressed before the order change must still sustain new notes.
+    juce::AudioBuffer<float> sustained(2, 4096), held(2, 4096);
+    juce::MidiBuffer phrase;
+    phrase.addEvent(juce::MidiMessage::noteOn(2, 41, .8f), 0);
+    phrase.addEvent(juce::MidiMessage::noteOff(2, 41), 64);
+    processor.processBlock(sustained, phrase);
+    processor.reset();
+    phrase.addEvent(juce::MidiMessage::noteOn(2, 41, .8f), 0);
+    processor.processBlock(held, phrase);
+    if (held.getMagnitude(2048, 2048) <= .00001f
+        || std::abs(sustained.getMagnitude(2048, 2048) - held.getMagnitude(2048, 2048)) > .00001f)
+        return false;
+    if (!plays(2, 41) || plays(2, 88) || !plays(7, 88)) return false;
+
+    juce::MemoryBlock saved;
+    processor.getStateInformation(saved);
+    std::unique_ptr<juce::AudioProcessor> restored(createPluginFilter());
+    restored->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    juce::AudioProcessorParameter* fixedParameter = nullptr;
+    for (auto* param : restored->getParameters())
+        if (auto* id = dynamic_cast<juce::AudioProcessorParameterWithID*>(param); id && id->paramID == "mpeByString")
+            fixedParameter = param;
+    if (!fixedParameter || fixedParameter->getValue() != 1) return false;
+
+    auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), static_cast<int>(saved.getSize()));
+    if (!xml) return false;
+    auto legacyState = juce::ValueTree::fromXml(*xml);
+    legacyState.removeChild(legacyState.getChildWithProperty("id", "mpeByString"), nullptr);
+    juce::AudioProcessor::copyXmlToBinary(*legacyState.createXml(), saved);
+    restored->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    if (fixedParameter->getValue() != 0) return false;
+
+    order->setToggleState(false, juce::sendNotificationSync);
+    fixed->setToggleState(false, juce::sendNotificationSync);
+    const bool autoRestored = plays(8, 41);
+    mpeMode.setToggleState(false, juce::sendNotificationSync);
+    processor.reset();
+    syncUi();
+    return autoRestored && !fixed->isVisible();
 }
 
 // Measure complete processor callbacks, including event dispatch, voicing and output filters.
@@ -92,11 +288,23 @@ int main(int argc, char** argv)
         return juce::PNGImageFormat().writeImageToStream(image, output) ? 0 : 1;
     }
     auto* mode = findControl<juce::TextButton>(*editor, "MIDI Guitar: OFF");
+    auto* mpeMode = findControl<juce::TextButton>(*editor, "MPE: OFF");
     auto* menu = findControl<juce::ComboBox>(*editor, "Auto string");
     if (!mode || mode->getParentComponent() != editor.get() || !mode->isVisible()
         || mode->getBounds().isEmpty() || !menu) return 1;
+    if (!mpeMode || !mpeMode->isVisible() || mpeMode->getBounds().isEmpty()
+        || !checkMpeRouting() || !checkMpeProcessor(*processor, *mpeMode))
+    {
+        std::cerr << "MPE routing, expression or state failed\n";
+        return 1;
+    }
     auto* settings = menu->findParentComponentOfClass<guitar_ui::SettingsSubpage>();
     if (!settings) return 1;
+    if (!checkMpePerString(*processor, *mpeMode, *settings))
+    {
+        std::cerr << "MPE fixed-string routing, editor or state failed\n";
+        return 1;
+    }
     auto* range = findControl<juce::ComboBox>(*settings, "All strings");
     auto* strum = findControl<juce::TextButton>(*settings, "Strum mode");
     if (!range || !strum || range->getNumItems() != 8 || range->getBounds().isEmpty()) return 1;
