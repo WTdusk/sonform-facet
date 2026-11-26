@@ -4,13 +4,17 @@
 
 SONFORM Facet 是 WTdusk 开发的六弦物理建模电吉他音源。默认调弦从六弦到一弦为 **F2–A2–C3–G3–C4–E4**，每根弦可演奏到 24 品。音源实时合成弦振动，输出干净的 DI 信号，可在后面接入音箱和箱体模拟。
 
-[下载 Windows x64 版](https://github.com/WTdusk/sonform-facet/releases/latest) · [源码许可](LICENSE.md)
+[下载 Windows x64 安装包](https://github.com/WTdusk/sonform-facet/releases/download/v0.1.0/SONFORM-Facet-0.1.0-Windows-x64-Setup.exe) · [发布页和便携 ZIP](https://github.com/WTdusk/sonform-facet/releases/latest) · [源码许可](LICENSE.md)
+
+![SONFORM Facet 实际运行界面，显示可演奏的六弦指板、拾音器控件、奏法状态和 MIDI 键盘](docs/images/sonform-facet.png)
 
 ## 安装与上手
 
-1. 下载并完整解压 Windows x64 ZIP。
-2. **VST3**：将整个 `SONFORM Facet.vst3` 文件夹复制到宿主扫描的 VST3 目录，例如 `C:\Program Files\Common Files\VST3`。重新扫描插件后，在乐器轨道加载 **SONFORM: Facet**。
-3. **独立版**：运行 `SONFORM Facet.exe`，在 Settings 选择音频设备和 MIDI 输入。也可直接用界面键盘试听。
+运行 Windows x64 安装包，勾选 **VST3**、**独立版**或两者，然后分别指定所选格式的安装路径。VST3 应放在宿主扫描的目录，例如 `C:\Program Files\Common Files\VST3`。
+
+- **VST3**：安装后重新扫描插件，在乐器轨道加载 **SONFORM: Facet**。
+- **独立版**：启动 `SONFORM Facet.exe`，在 Settings 选择音频设备和 MIDI 输入。也可直接用界面键盘试听。
+- **手动安装**：从发布页下载并完整解压便携 ZIP。将整个 `SONFORM Facet.vst3` 文件夹复制到 VST3 目录，或直接运行独立版 EXE。
 
 ## 演奏
 
@@ -48,11 +52,12 @@ VST3 和独立版位于 `build/TelecasterFACGCE_artefacts/Release/`。仅构建 
 
 SONFORM Facet is a physically modeled six-string electric guitar by WTdusk. Its default tuning is **F2–A2–C3–G3–C4–E4** from low to high, with 24 frets per string. It synthesizes string vibration in real time and sends a clean DI signal for use with your preferred amp and cabinet simulation.
 
-[Download for Windows x64](https://github.com/WTdusk/sonform-facet/releases/latest)
+[Windows x64 installer](https://github.com/WTdusk/sonform-facet/releases/download/v0.1.0/SONFORM-Facet-0.1.0-Windows-x64-Setup.exe) · [Release and portable ZIP](https://github.com/WTdusk/sonform-facet/releases/latest)
 
 ### Install and play
 
-- **VST3** — Extract the ZIP and copy the entire `SONFORM Facet.vst3` bundle to your DAW’s VST3 folder. Rescan and load **SONFORM: Facet** on an instrument track.
+- **Installer** — Choose VST3, standalone, or both, and set the installation folder for each selected format.
+- **VST3** — Rescan and load **SONFORM: Facet** on an instrument track. For a manual install, extract the portable ZIP and copy the entire `SONFORM Facet.vst3` bundle to your DAW’s VST3 folder.
 - **Standalone** — Run `SONFORM Facet.exe`. Select your audio device and MIDI input in Settings, or use the on-screen keyboard.
 - **MIDI** — Channel 1 selects strings automatically. Channels 2–7 address the low through high strings individually. Enable **MIDI Guitar** for six-channel controllers, with configurable string order, tuning, and bend range.
 - **Performance** — Overlap notes on a string for hammer-ons, pull-offs, or slides. Use MIDI notes 26–28 for sustain, palm mute, and tapping. Enable **Strum mode**, hold a chord, and trigger downstrokes or upstrokes with notes 21 and 22.
