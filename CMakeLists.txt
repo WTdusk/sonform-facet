@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SONFORMFacet VERSION 0.1.0 LANGUAGES C CXX)
+project(SONFORMFacet VERSION 0.2.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 
 set(string_spec "${CMAKE_CURRENT_SOURCE_DIR}/data/EXL110-10-46.json")
@@ -29,7 +29,7 @@ if(GUITAR_PLUGIN)
         BUNDLE_ID com.sonform.telecasterfacgce PLUGIN_MANUFACTURER_CODE Hpmd PLUGIN_CODE Tfac
         PRODUCT_NAME "SONFORM Facet" PLUGIN_NAME "SONFORM: Facet" FORMATS VST3 Standalone
         IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE COPY_PLUGIN_AFTER_BUILD FALSE)
-    target_sources(TelecasterFACGCE PRIVATE Plugin.cpp GuitarEditor.h FretboardState.h)
+    target_sources(TelecasterFACGCE PRIVATE Plugin.cpp GuitarEditor.h FretboardState.h FacetMpe.h)
     # Keep the existing standalone settings filename compatible with Windows.
     target_compile_definitions(TelecasterFACGCE_Standalone PRIVATE JUCE_STANDALONE_SETTINGS_NAME="SONFORM Telecaster FACGCE")
     target_compile_definitions(TelecasterFACGCE PRIVATE TELECASTER_FACGCE=1)

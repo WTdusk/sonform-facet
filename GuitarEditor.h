@@ -1709,6 +1709,17 @@ public:
                 bendChoice.addItem("Bend +/- " + juce::String(n) + " st", n);
             addAndMakeVisible(bendChoice);
             bendAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, "bendRange", bendChoice);
+            for (int n = 1; n <= 96; ++n)
+                mpeBendChoice.addItem("MPE Bend +/- " + juce::String(n) + " st", n);
+            mpeBendChoice.setTooltip("Default MPE member bend range. Incoming MIDI RPN can override it.");
+            addChildComponent(mpeBendChoice);
+            mpeBendAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+                apvts, "mpeBendRange", mpeBendChoice);
+            mpeStringToggle.setClickingTogglesState(true);
+            mpeStringToggle.setTooltip("Assign MPE channels 2-7 to fixed strings. Channel 1 controls the whole zone.");
+            addChildComponent(mpeStringToggle);
+            mpeStringAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+                apvts, "mpeByString", mpeStringToggle);
             stringChoice.addItem("Auto string", 1);
             for (int s = 0; s < 6; ++s) stringChoice.addItem("Lock string " + juce::String(6 - s), s + 2);
             stringChoice.onChange = [this] { if (keyswitchCallback) keyswitchCallback(28 + stringChoice.getSelectedId(), 1.f); };
@@ -1772,12 +1783,19 @@ public:
                 lastDisplayedString = snap.selectedString;
                 stringChoice.setSelectedId(snap.selectedString + 2, juce::dontSendNotification);
             }
-            const bool channelMode = state.getRawParameterValue("midiGuitar")->load() >= 0.5f;
-            const bool strumming = !channelMode && strumToggle.getToggleState();
-            intentChoice.setEnabled(!channelMode && !strumming && snap.selectedString < 0);
-            lowFirst.setEnabled(channelMode);
-            stringChoice.setEnabled(!channelMode && !strumming);
-            strumToggle.setEnabled(!channelMode);
+            const bool mpe = state.getRawParameterValue("mpe")->load() >= 0.5f;
+            const bool mpeByString = mpe && mpeStringToggle.getToggleState();
+            const bool channelMode = !mpe && state.getRawParameterValue("midiGuitar")->load() >= 0.5f;
+            const bool keyboardMode = !mpe && !channelMode;
+            const bool strumming = keyboardMode && strumToggle.getToggleState();
+            intentChoice.setEnabled(keyboardMode && !strumming && snap.selectedString < 0);
+            lowFirst.setEnabled(channelMode || mpeByString);
+            lowFirst.setButtonText(mpeByString ? "Ch 2 = low string" : "Ch 1 = low string");
+            stringChoice.setEnabled(keyboardMode && !strumming);
+            strumToggle.setEnabled(keyboardMode);
+            bendChoice.setVisible(!mpe);
+            mpeBendChoice.setVisible(mpe);
+            mpeStringToggle.setVisible(mpe);
             rangeChoice.setEnabled(strumming);
             strumDown.setEnabled(strumming);
             strumUp.setEnabled(strumming);
@@ -1851,6 +1869,8 @@ public:
             intentChoice.setBounds(374, 396, 166, 30);
             lowFirst.setBounds(197, 396, 166, 30);
             bendChoice.setBounds(972, 4, 180, 26);
+            mpeBendChoice.setBounds(bendChoice.getBounds());
+            mpeStringToggle.setBounds(824, 4, 140, 26);
             rangeChoice.setBounds(844, 324, 166, 26);
             strumToggle.setBounds(1024, 324, 128, 26);
             strumDown.setBounds(598, 371, 134, 44);
@@ -1915,9 +1935,12 @@ private:
     juce::ComboBox stringChoice;
     int lastDisplayedString = -2;
     juce::TextButton lowFirst {"Ch 1 = low string"};
-    juce::ComboBox bendChoice;
+    juce::TextButton mpeStringToggle {"MPE Per String"};
+    juce::ComboBox bendChoice, mpeBendChoice;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> orderAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> bendAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> mpeBendAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> mpeStringAttachment;
     juce::Slider slideSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> slideAttachment;
     juce::ComboBox rangeChoice;
@@ -2198,6 +2221,17 @@ public:
             };
             addAndMakeVisible(midiMode);
             modeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(state, "midiGuitar", midiMode);
+            midiMode.setTooltip("One MIDI channel per guitar string. Paused while MPE is enabled.");
+            mpeMode.setClickingTogglesState(true);
+            mpeMode.setTooltip("MPE Lower Zone. Enable MPE Per String in Technique & Tone for fixed string channels.");
+            mpeMode.onStateChange = [this]
+            {
+                const bool enabled = mpeMode.getToggleState();
+                mpeMode.setButtonText(enabled ? "MPE: ON" : "MPE: OFF");
+                midiMode.setEnabled(!enabled);
+            };
+            addAndMakeVisible(mpeMode);
+            mpeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(state, "mpe", mpeMode);
         }
         addAndMakeVisible(modeToggle);
         addAndMakeVisible(panicButton);
@@ -2332,9 +2366,20 @@ public:
         tabSettings.setBounds(404, 10, 148, 28);
         tabTuningCc.setBounds(558, 10, 120, 28);
 
-        midiMode.setBounds(684, 10, 124, 28);
-        modeToggle.setBounds(814, 10, 106, 28);
-        panicButton.setBounds(926, 10, 66, 28);
+        if (model.isTelecaster)
+        {
+            tabSettings.setBounds(404, 10, 132, 28);
+            tabTuningCc.setBounds(542, 10, 112, 28);
+            midiMode.setBounds(660, 10, 116, 28);
+            mpeMode.setBounds(782, 10, 74, 28);
+            modeToggle.setBounds(862, 10, 82, 28);
+            panicButton.setBounds(950, 10, 49, 28);
+        }
+        else
+        {
+            modeToggle.setBounds(814, 10, 106, 28);
+            panicButton.setBounds(926, 10, 66, 28);
+        }
 
         // Player stage occupies generous 1172x404 showcase; subpages occupy 1172x436
         guitarStage.setBounds(14, 56, 1172, 404);
@@ -2419,11 +2464,12 @@ private:
         settingsPage.syncState(snapshot, pickupVal, muteVal);
         if (activePage == 2) tuningCcPage.syncState(snapshot);
 
-        const bool channelMode = model.isTelecaster && readParam("midiGuitar", 0.f) >= 0.5f;
-        const bool strumming = model.isTelecaster && !channelMode && readParam("strum", 0.f) >= 0.5f;
+        const bool mpe = model.isTelecaster && readParam("mpe", 0.f) >= 0.5f;
+        const bool channelMode = model.isTelecaster && !mpe && readParam("midiGuitar", 0.f) >= 0.5f;
+        const bool strumming = model.isTelecaster && !mpe && !channelMode && readParam("strum", 0.f) >= 0.5f;
         const int displayString = channelMode
             ? midiGuitarString(keyboard.getMidiChannel(), readParam("lowFirst", 0.f) >= 0.5f)
-            : strumming ? -1 : snapshot.selectedString;
+            : (mpe || strumming) ? -1 : snapshot.selectedString;
         int lo = 127, hi = 0;
         for (int s = 0; s < 6; ++s)
         {
@@ -2434,7 +2480,8 @@ private:
             lo = std::min(lo, open);
             hi = std::max(hi, open + 24);
         }
-        keyboard.setTelecasterState(snapshot.articulation, snapshot.legatoMode, channelMode || strumming ? -2 : snapshot.selectedString, lo, hi);
+        keyboard.setTelecasterState(snapshot.articulation, snapshot.legatoMode,
+                                    channelMode || strumming || mpe ? -2 : snapshot.selectedString, lo, hi);
         repaint();
     }
 
@@ -2589,7 +2636,9 @@ private:
     juce::TextButton tabPlayer, tabSettings, tabTuningCc;
     juce::TextButton modeToggle, panicButton;
     juce::TextButton midiMode {"MIDI Guitar: OFF"};
+    juce::TextButton mpeMode {"MPE: OFF"};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> modeAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> mpeAttachment;
     juce::TextButton keyLeft{"<"}, keyFit{"Fit"}, keyRight{">"};
 
     FullGuitarStage guitarStage;
