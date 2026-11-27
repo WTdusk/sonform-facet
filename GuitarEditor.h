@@ -471,7 +471,7 @@ public:
     }
 
     void setSnapshot(const FretboardSnapshot& snap, float pickPos, float pickupVal,
-                     float volumeVal, float toneVal, float muteAmt, int handPos, int ccHand, double phase)
+                     float volumeVal, float toneVal, float muteAmt, int handPos, int ccHand, int capo, double phase)
     {
         snapshot = snap;
         pickPosition = pickPos;
@@ -481,6 +481,7 @@ public:
         palmMute = muteAmt;
         handPosition = std::clamp(handPos, 0, 20);
         handPosCc = ccHand;
+        capoFret = std::clamp(capo, 0, 12);
         animPhase = phase;
         repaint();
     }
@@ -517,6 +518,7 @@ public:
         drawExternalHandPositionBracket(g);
         drawHoverHighlight(g);
         drawStrings(g);
+        drawCapo(g);
         drawActiveFretMarkers(g);
     }
 
@@ -533,7 +535,7 @@ public:
             hoverControl = hc;
             hoverString = s;
             hoverFret = f;
-            if (hc == HoverControl::pickupSwitch || hc == HoverControl::handPosBracket)
+            if (hc == HoverControl::pickupSwitch || hc == HoverControl::handPosBracket || hc == HoverControl::capoBar)
                 setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
             else if (hc == HoverControl::volumeKnob || hc == HoverControl::toneKnob)
                 setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
@@ -569,6 +571,11 @@ public:
             {
                 beginParamGesture("handPos");
                 updateHandPosFromX(pos.x);
+            }
+            else if (hc == HoverControl::capoBar)
+            {
+                beginParamGesture("capoFret");
+                updateCapoFromX(pos.x);
             }
             else if (hc == HoverControl::volumeKnob)
             {
@@ -609,6 +616,12 @@ public:
             repaint();
             return;
         }
+        if (activeDrag == HoverControl::capoBar)
+        {
+            updateCapoFromX(pos.x);
+            repaint();
+            return;
+        }
         if (activeDrag == HoverControl::volumeKnob || activeDrag == HoverControl::toneKnob)
         {
             const float delta = (dragStartY - pos.y) / 110.f;
@@ -638,6 +651,7 @@ public:
         {
             if (activeDrag == HoverControl::pickupSwitch) endParamGesture("pickup");
             else if (activeDrag == HoverControl::handPosBracket) endParamGesture("handPos");
+            else if (activeDrag == HoverControl::capoBar) endParamGesture("capoFret");
             else if (activeDrag == HoverControl::volumeKnob) endParamGesture("volume");
             else if (activeDrag == HoverControl::toneKnob) endParamGesture("tone");
             activeDrag = HoverControl::none;
@@ -662,7 +676,7 @@ public:
     }
 
 private:
-    enum class HoverControl { none, pickupSwitch, volumeKnob, toneKnob, handPosBracket };
+    enum class HoverControl { none, pickupSwitch, volumeKnob, toneKnob, handPosBracket, capoBar };
 
     GuitarModelInfo model;
     juce::AudioProcessorValueTreeState& state;
@@ -677,6 +691,7 @@ private:
     float palmMute = 0.f;
     int handPosition = 0;
     int handPosCc = 20;
+    int capoFret = 0;
     double animPhase = 0.0;
     bool showNoteNames = true;
 
@@ -690,7 +705,7 @@ private:
     juce::Rectangle<float> gRect;
     juce::Path bodyPath, pickguardPath, fretboardPath, headstockPath, facetDecal;
     juce::Rectangle<float> bridgePlate, controlPlate, switchSlotRect, volKnobRect, toneKnobRect;
-    juce::Rectangle<float> handBracketHitTop, handBracketHitBot;
+    juce::Rectangle<float> handBracketHitTop, handBracketHitBot, capoHitRect;
     std::array<float, kNumFrets + 1> fretX{};
     std::array<juce::Point<float>, 6> tunerPostPos{};
     float nutX = 0.f, neckEndX = 0.f, bridgeSaddleX = 0.f, bridgePickupX = 0.f, neckPickupX = 0.f;
@@ -742,6 +757,27 @@ private:
             if (d < bestDist) { bestDist = d; bestPos = pos; }
         }
         setParamNormalized("handPos", static_cast<float>(bestPos) / 20.f);
+    }
+
+    void updateCapoFromX(float x)
+    {
+        int bestFret = 1;
+        float bestDist = 1e9f;
+        for (int f = 1; f <= 12; ++f)
+        {
+            const float cx = capoBarCenterX(f);
+            const float d = std::abs(x - cx);
+            if (d < bestDist) { bestDist = d; bestFret = f; }
+        }
+        setParamNormalized("capoFret", static_cast<float>(bestFret - 1) / 11.f);
+    }
+
+    float capoBarCenterX(int fret) const noexcept
+    {
+        const int clamped = std::clamp(fret, 1, 12);
+        const float xWire = fretX[static_cast<size_t>(clamped)];
+        const float xPrev = fretX[static_cast<size_t>(clamped - 1)];
+        return xWire + 0.34f * (xPrev - xWire);
     }
 
     int currentSwitchStep() const noexcept
@@ -895,13 +931,25 @@ private:
         }
 
         // External Hand Position Bracket hit areas (above and below the neck)
-        const int endFret = std::min(kNumFrets, handPosition + 4);
-        const float xRight = (handPosition == 0) ? nutX + 6.f : fretX[static_cast<size_t>(handPosition - 1)];
+        const int startFret = handPosition == 0 ? capoFret : std::max(handPosition, capoFret);
+        const int endFret = std::min(kNumFrets, startFret + 4);
+        const float xRight = (startFret == 0) ? nutX + 6.f : fretX[static_cast<size_t>(startFret - 1)];
         const float xLeft = fretX[static_cast<size_t>(endFret)];
         const float yAbove = neckCenterY - bodyEndHalfH - 42.f;
         const float yBelow = neckCenterY + bodyEndHalfH + 8.f;
         handBracketHitTop = {xLeft - 6.f, yAbove, (xRight - xLeft) + 12.f, 22.f};
         handBracketHitBot = {xLeft - 6.f, yBelow, (xRight - xLeft) + 12.f, 22.f};
+
+        if (capoFret > 0)
+        {
+            const float cx = capoBarCenterX(capoFret);
+            const float halfH = neckHalfHeightAtX(cx);
+            capoHitRect = {cx - 7.f, neckCenterY - halfH - 12.f, 14.f, (halfH + 12.f) * 2.f};
+        }
+        else
+        {
+            capoHitRect = {};
+        }
     }
 
     HoverControl hitTestHardware(juce::Point<float> p) const noexcept
@@ -909,6 +957,7 @@ private:
         if (switchSlotRect.expanded(7.f).contains(p)) return HoverControl::pickupSwitch;
         if (volKnobRect.expanded(5.f).contains(p)) return HoverControl::volumeKnob;
         if (toneKnobRect.expanded(5.f).contains(p)) return HoverControl::toneKnob;
+        if (capoFret > 0 && capoHitRect.expanded(4.f).contains(p)) return HoverControl::capoBar;
         if (handBracketHitTop.contains(p) || handBracketHitBot.contains(p)) return HoverControl::handPosBracket;
         return HoverControl::none;
     }
@@ -938,11 +987,12 @@ private:
         {
             outString = bestS;
             const int af = snapshot.strings[static_cast<size_t>(bestS)].activeFret;
-            outFret = af >= 0 ? af : 0;
+            outFret = af >= capoFret ? af : capoFret;
             return true;
         }
         if (p.x >= nutX - 2.f)
         {
+            if (capoFret > 0) return false;
             outString = bestS;
             outFret = 0;
             return true;
@@ -951,6 +1001,7 @@ private:
         {
             if (p.x >= fretX[static_cast<size_t>(f)])
             {
+                if (f < capoFret) return false;
                 outString = bestS;
                 outFret = f;
                 return true;
@@ -1188,13 +1239,27 @@ private:
             g.setColour(juce::Colours::black.withAlpha(0.45f));
             g.drawLine(x - 1.1f, neckCenterY - halfH, x - 1.1f, neckCenterY + halfH, 0.7f);
         }
+
+        if (capoFret > 0)
+        {
+            const float xCapo = fretX[static_cast<size_t>(capoFret)];
+            const float halfHCapo = neckHalfHeightAtX(xCapo);
+            juce::Path deadZone;
+            deadZone.startNewSubPath(xCapo, neckCenterY - halfHCapo);
+            deadZone.lineTo(nutX, neckCenterY - nutHalfH);
+            deadZone.lineTo(nutX, neckCenterY + nutHalfH);
+            deadZone.lineTo(xCapo, neckCenterY + halfHCapo);
+            deadZone.closeSubPath();
+            g.setColour(juce::Colours::black.withAlpha(0.28f));
+            g.fillPath(deadZone);
+        }
     }
 
     // Ample Guitar / Shreddage style dynamic external hand-position bracket outside the neck
     void drawExternalHandPositionBracket(juce::Graphics& g) const
     {
-        const int startFret = handPosition;
-        const int endFret = std::min(kNumFrets, handPosition + 4);
+        const int startFret = handPosition == 0 ? capoFret : std::max(handPosition, capoFret);
+        const int endFret = std::min(kNumFrets, startFret + 4);
         const float xRight = (startFret == 0) ? nutX + 4.f : fretX[static_cast<size_t>(startFret - 1)];
         const float xLeft = fretX[static_cast<size_t>(endFret)];
         const float topEdge = neckCenterY - bodyEndHalfH - 28.f;
@@ -1220,7 +1285,11 @@ private:
         g.strokePath(botBracket, juce::PathStrokeType(2.2f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
 
         // Floating pill badge anchored to the top bracket (shows position & CC assignment)
-        const juce::String posLabel = (startFret == 0 ? "OPEN (0-4)" : "POS " + juce::String(startFret) + "-" + juce::String(endFret))
+        const juce::String posLabel = (handPosition == 0
+                ? (capoFret > 0
+                    ? "CAPO " + juce::String(capoFret) + " (" + juce::String(startFret) + "-" + juce::String(endFret) + ")"
+                    : juce::String("OPEN (0-4)"))
+                : "POS " + juce::String(startFret) + "-" + juce::String(endFret))
             + (handPosCc > 0 ? " | CC" + juce::String(handPosCc) : "");
         const float pillW = std::max(94.f, xRight - xLeft);
         const float cx = 0.5f * (xLeft + xRight);
@@ -1489,10 +1558,11 @@ private:
             g.setColour(baseCol.withAlpha(0.82f));
             g.drawLine(nutX + 2.f, yNut, post.x, post.y, std::max(0.75f, thick * 0.72f));
 
-            float fretAnchorX = nutX;
-            if (active && sv.activeFret > 0)
+            const float openAnchorX = capoFret > 0 ? fretX[static_cast<size_t>(capoFret)] : nutX;
+            float fretAnchorX = openAnchorX;
+            if (active && sv.activeFret > capoFret)
             {
-                if (sv.slideFromFret >= 0)
+                if (sv.slideFromFret >= capoFret)
                 {
                     const float x0 = fretX[static_cast<size_t>(sv.slideFromFret)];
                     const float x1 = fretX[static_cast<size_t>(sv.activeFret)];
@@ -1505,10 +1575,24 @@ private:
             }
 
             const float yBridge = stringYAtX(s, bridgeSaddleX);
+            const float yOpenAnchor = stringYAtX(s, openAnchorX);
             const float yAnchor = stringYAtX(s, fretAnchorX);
 
-            g.setColour(baseCol.withAlpha(active ? 0.55f : 0.85f));
-            g.drawLine(nutX, yNut, fretAnchorX, yAnchor, thick);
+            if (capoFret > 0)
+            {
+                g.setColour(baseCol.withAlpha(0.42f));
+                g.drawLine(nutX, yNut, openAnchorX, yOpenAnchor, thick);
+                if (fretAnchorX < openAnchorX)
+                {
+                    g.setColour(baseCol.withAlpha(active ? 0.55f : 0.85f));
+                    g.drawLine(openAnchorX, yOpenAnchor, fretAnchorX, yAnchor, thick);
+                }
+            }
+            else
+            {
+                g.setColour(baseCol.withAlpha(active ? 0.55f : 0.85f));
+                g.drawLine(nutX, yNut, fretAnchorX, yAnchor, thick);
+            }
 
             const float bendDir = s >= 3 ? -1.f : 1.f;
             const float bendPx = active ? std::clamp(sv.bendSemitones, -2.f, 2.f) * 3.2f * bendDir : 0.f;
@@ -1547,6 +1631,60 @@ private:
                 g.setColour(baseCol.withAlpha(0.88f));
                 g.drawLine(fretAnchorX, yAnchor, bridgeSaddleX, yBridge, thick);
             }
+        }
+    }
+
+    void drawCapo(juce::Graphics& g) const
+    {
+        if (capoFret <= 0) return;
+
+        const float cx = capoBarCenterX(capoFret);
+        const float halfH = neckHalfHeightAtX(cx);
+        const float topY = neckCenterY - halfH - 7.f;
+        const float botY = neckCenterY + halfH + 7.f;
+        const float barW = 8.5f;
+        const bool hot = hoverControl == HoverControl::capoBar || activeDrag == HoverControl::capoBar;
+
+        juce::Rectangle<float> bar(cx - barW * 0.5f, topY, barW, botY - topY);
+
+        // Soft drop shadow on fretboard and strings
+        g.setColour(juce::Colours::black.withAlpha(0.28f));
+        g.fillRoundedRectangle(bar.translated(1.5f, 2.5f), 3.f);
+
+        // Rubber clamping pad slightly protruding on the fretwire side
+        juce::Rectangle<float> pad(bar.getX() - 1.2f, neckCenterY - halfH - 1.f, 2.2f, (halfH + 1.f) * 2.f);
+        g.setColour(juce::Colour(0xff14161b));
+        g.fillRoundedRectangle(pad, 1.f);
+
+        // Brushed dark metal clamp bar
+        juce::ColourGradient barGrad(juce::Colour(hot ? 0xff464d5b : 0xff323844), bar.getX(), bar.getY(),
+                                     juce::Colour(hot ? 0xff222730 : 0xff191d24), bar.getRight(), bar.getBottom(), false);
+        g.setGradientFill(barGrad);
+        g.fillRoundedRectangle(bar, 3.f);
+
+        g.setColour(hot ? juce::Colour(Palette::amberBright) : juce::Colour(Palette::chromeDark));
+        g.drawRoundedRectangle(bar, 3.f, hot ? 1.4f : 0.9f);
+
+        // Specular highlight spine
+        g.setColour(juce::Colours::white.withAlpha(hot ? 0.30f : 0.18f));
+        g.fillRoundedRectangle(cx - 1.2f, topY + 2.f, 2.2f, (botY - topY) - 4.f, 1.f);
+
+        // Lower tension lever / hinge stub
+        juce::Rectangle<float> lever(cx - 3.5f, botY - 1.f, 7.f, 7.f);
+        g.setColour(juce::Colour(0xff232832));
+        g.fillRoundedRectangle(lever, 2.2f);
+        g.setColour(hot ? juce::Colour(Palette::amberBright) : juce::Colour(Palette::chromeDark));
+        g.drawRoundedRectangle(lever, 2.2f, 0.9f);
+
+        // Crisp capo fret badge above top clamp edge when hovered/dragged
+        if (hot)
+        {
+            juce::Rectangle<float> tag(cx - 22.f, topY - 17.f, 44.f, 14.f);
+            g.setColour(juce::Colour(Palette::amber));
+            g.fillRoundedRectangle(tag, 3.5f);
+            g.setColour(juce::Colours::white);
+            g.setFont(juce::Font(juce::FontOptions("Consolas", 8.5f, juce::Font::bold)));
+            g.drawText("CAPO " + juce::String(capoFret), tag.toNearestInt(), juce::Justification::centred);
         }
     }
 
@@ -1609,7 +1747,7 @@ private:
             g.setColour(dotColor.withAlpha(0.35f));
             g.fillEllipse(markerX - r * 1.48f, markerY - r * 1.48f, r * 2.96f, r * 2.96f);
 
-            if (sv.activeFret == 0)
+            if (sv.activeFret == capoFret)
             {
                 g.setColour(juce::Colour(Palette::cardBg));
                 g.fillEllipse(markerX - r, markerY - r, r * 2.f, r * 2.f);
@@ -1994,6 +2132,28 @@ public:
             addAndMakeVisible(upBtns[static_cast<size_t>(s)]);
         }
 
+        capoToggle.setClickingTogglesState(true);
+        capoToggle.getProperties().set("accentColour", static_cast<int>(Palette::amber));
+        capoToggle.getProperties().set("ledPill", true);
+        capoToggle.onStateChange = [this]
+        {
+            const bool on = capoToggle.getToggleState();
+            capoToggle.setButtonText(on ? "Capo: ON" : "Capo: OFF");
+            capoDownBtn.setEnabled(on);
+            capoUpBtn.setEnabled(on);
+            repaint();
+        };
+        addAndMakeVisible(capoToggle);
+        capoToggleAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, "capoOn", capoToggle);
+        capoDownBtn.setButtonText("-");
+        capoUpBtn.setButtonText("+");
+        capoDownBtn.onClick = [this] { nudgeCapo(-1); };
+        capoUpBtn.onClick = [this] { nudgeCapo(+1); };
+        addAndMakeVisible(capoDownBtn);
+        addAndMakeVisible(capoUpBtn);
+        capoDownBtn.setEnabled(capoToggle.getToggleState());
+        capoUpBtn.setEnabled(capoToggle.getToggleState());
+
         const std::array<const char*, 4> ccIds{"ccHandPos", "ccMute", "ccVolume", "ccTone"};
         for (size_t i = 0; i < 4; ++i)
         {
@@ -2055,12 +2215,16 @@ public:
         drawCard({0.f, 0.f, 560.f, 436.f}, "6-STRING TUNING");
         drawCard({578.f, 0.f, 594.f, 436.f}, "MIDI CC CONTROL");
 
+        const bool capoActive = state.getRawParameterValue("capoOn") != nullptr
+            && state.getRawParameterValue("capoOn")->load(std::memory_order_relaxed) >= 0.5f;
+        const int capoFret = std::clamp(readIntParam("capoFret", 2), 1, 12);
+
         // Tuning rows (String 1 top .. String 6 bottom)
         for (int row = 0; row < 6; ++row)
         {
             const int s = 5 - row;
-            const float y = 104.f + static_cast<float>(row) * 50.f;
-            juce::Rectangle<float> rowBox(20.f, y, 520.f, 40.f);
+            const float y = 94.f + static_cast<float>(row) * 43.f;
+            juce::Rectangle<float> rowBox(20.f, y, 520.f, 36.f);
             g.setColour(juce::Colour(Palette::cardSubtle));
             g.fillRoundedRectangle(rowBox, 6.f);
             g.setColour(juce::Colour(Palette::border));
@@ -2073,16 +2237,44 @@ public:
 
             g.setColour(juce::Colour(Palette::inkSecondary));
             g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
-            g.drawText("String " + juce::String(6 - s), 34, static_cast<int>(y), 90, 40, juce::Justification::centredLeft);
+            g.drawText("String " + juce::String(6 - s), 34, static_cast<int>(y), 90, 36, juce::Justification::centredLeft);
 
             g.setColour(juce::Colour(Palette::amber));
-            g.setFont(juce::Font(juce::FontOptions("Consolas", 14.f, juce::Font::bold)));
-            g.drawText(noteName, 160, static_cast<int>(y), 70, 40, juce::Justification::centred);
+            g.setFont(juce::Font(juce::FontOptions("Consolas", 13.5f, juce::Font::bold)));
+            if (capoActive)
+            {
+                const juce::String capoNote = juce::MidiMessage::getMidiNoteName(midi + capoFret, true, true, 4);
+                g.drawText(noteName + " -> " + capoNote, 130, static_cast<int>(y), 115, 36, juce::Justification::centred);
+            }
+            else
+            {
+                g.drawText(noteName, 160, static_cast<int>(y), 70, 36, juce::Justification::centred);
+            }
 
             g.setColour(juce::Colour(Palette::inkMuted));
             g.setFont(juce::Font(juce::FontOptions("Consolas", 11.f, juce::Font::plain)));
-            g.drawText(offStr, 240, static_cast<int>(y), 70, 40, juce::Justification::centred);
+            g.drawText(offStr, 255, static_cast<int>(y), 70, 36, juce::Justification::centred);
         }
+
+        // Physical Capo control bar
+        juce::Rectangle<float> capoBox(20.f, 362.f, 520.f, 54.f);
+        g.setColour(juce::Colour(Palette::cardSubtle));
+        g.fillRoundedRectangle(capoBox, 7.f);
+        g.setColour(capoActive ? juce::Colour(Palette::amber).withAlpha(0.65f) : juce::Colour(Palette::border));
+        g.drawRoundedRectangle(capoBox, 7.f, 1.f);
+
+        g.setColour(juce::Colour(Palette::inkPrimary));
+        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
+        g.drawText("Physical Capo", 34, 370, 120, 20, juce::Justification::centredLeft);
+        g.setColour(juce::Colour(Palette::inkMuted));
+        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 10.f, juce::Font::plain)));
+        g.drawText(capoActive ? "Clamped on fretboard (drag on neck)" : "Off (hidden on guitar view)",
+                   34, 390, 210, 18, juce::Justification::centredLeft);
+
+        g.setColour(juce::Colour(capoActive ? Palette::amber : Palette::inkMuted));
+        g.setFont(juce::Font(juce::FontOptions("Consolas", 12.5f, juce::Font::bold)));
+        g.drawText("Fret " + juce::String(capoFret) + " (+" + juce::String(capoFret) + " st)",
+                   334, 362, 96, 54, juce::Justification::centred);
 
         // MIDI CC rows
         const std::array<std::pair<const char*, const char*>, 4> ccRows{{
@@ -2135,10 +2327,14 @@ public:
         for (int row = 0; row < 6; ++row)
         {
             const int s = 5 - row;
-            const int y = 110 + row * 50;
+            const int y = 98 + row * 43;
             downBtns[static_cast<size_t>(s)].setBounds(432, y, 42, 28);
             upBtns[static_cast<size_t>(s)].setBounds(484, y, 42, 28);
         }
+
+        capoToggle.setBounds(238, 374, 92, 30);
+        capoDownBtn.setBounds(432, 375, 42, 28);
+        capoUpBtn.setBounds(484, 375, 42, 28);
 
         for (int i = 0; i < 4; ++i)
             ccBoxes[static_cast<size_t>(i)].setBounds(936, 77 + i * 76, 200, 32);
@@ -2176,12 +2372,27 @@ private:
         repaint();
     }
 
+    void nudgeCapo(int delta)
+    {
+        const int cur = readIntParam("capoFret", 2);
+        const int next = std::clamp(cur + delta, 1, 12);
+        if (auto* p = state.getParameter("capoFret"))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(next)));
+            p->endChangeGesture();
+        }
+        repaint();
+    }
+
     juce::AudioProcessorValueTreeState& state;
     GuitarModelInfo model;
     FretboardSnapshot lastSnap{};
 
     juce::TextButton presetDefault, presetStandard, presetDropD, presetFacgce, presetDadgad;
     std::array<juce::TextButton, 6> downBtns, upBtns;
+    juce::TextButton capoToggle {"Capo: OFF"}, capoDownBtn, capoUpBtn;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> capoToggleAttachment;
     std::array<juce::ComboBox, 4> ccBoxes;
 };
 
@@ -2212,6 +2423,17 @@ public:
         addAndMakeVisible(tabPlayer);
         addAndMakeVisible(tabSettings);
         addAndMakeVisible(tabTuningCc);
+        capoButton.setClickingTogglesState(true);
+        capoButton.getProperties().set("accentColour", static_cast<int>(Palette::amber));
+        capoButton.setTooltip("Physical capo. Raises open string pitches and clamps the fretboard (frets 1-12).");
+        capoButton.onStateChange = [this]
+        {
+            const bool on = capoButton.getToggleState();
+            const int fret = std::clamp(static_cast<int>(std::lround(readParam("capoFret", 2.f))), 1, 12);
+            capoButton.setButtonText(on ? "Capo: F" + juce::String(fret) : "Capo: OFF");
+        };
+        addAndMakeVisible(capoButton);
+        capoAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(state, "capoOn", capoButton);
         if (model.isTelecaster)
         {
             midiMode.setClickingTogglesState(true);
@@ -2368,15 +2590,18 @@ public:
 
         if (model.isTelecaster)
         {
-            tabSettings.setBounds(404, 10, 132, 28);
-            tabTuningCc.setBounds(542, 10, 112, 28);
-            midiMode.setBounds(660, 10, 116, 28);
-            mpeMode.setBounds(782, 10, 74, 28);
-            modeToggle.setBounds(862, 10, 82, 28);
+            tabPlayer.setBounds(228, 10, 82, 28);
+            tabSettings.setBounds(316, 10, 128, 28);
+            tabTuningCc.setBounds(450, 10, 106, 28);
+            capoButton.setBounds(562, 10, 86, 28);
+            midiMode.setBounds(654, 10, 116, 28);
+            mpeMode.setBounds(776, 10, 72, 28);
+            modeToggle.setBounds(854, 10, 90, 28);
             panicButton.setBounds(950, 10, 49, 28);
         }
         else
         {
+            capoButton.setBounds(700, 10, 104, 28);
             modeToggle.setBounds(814, 10, 106, 28);
             panicButton.setBounds(926, 10, 66, 28);
         }
@@ -2459,8 +2684,14 @@ private:
         const float muteVal = readParam("mute", 0.f);
         const int handPos = static_cast<int>(std::lround(readParam("handPos", 0.f)));
         const int ccHand = static_cast<int>(std::lround(readParam("ccHandPos", 20.f)));
+        const int activeCapo = readParam("capoOn", 0.f) >= 0.5f
+            ? std::clamp(static_cast<int>(std::lround(readParam("capoFret", 2.f))), 1, 12)
+            : 0;
+        const juce::String capoLabel = activeCapo > 0 ? "Capo: F" + juce::String(activeCapo) : "Capo: OFF";
+        if (capoButton.getButtonText() != capoLabel)
+            capoButton.setButtonText(capoLabel);
 
-        guitarStage.setSnapshot(snapshot, pickVal, pickupVal, volVal, toneVal, muteVal, handPos, ccHand, animPhase);
+        guitarStage.setSnapshot(snapshot, pickVal, pickupVal, volVal, toneVal, muteVal, handPos, ccHand, activeCapo, animPhase);
         settingsPage.syncState(snapshot, pickupVal, muteVal);
         if (activePage == 2) tuningCcPage.syncState(snapshot);
 
@@ -2477,7 +2708,7 @@ private:
             const int open = snapshot.openMidi[static_cast<size_t>(s)] > 0
                 ? snapshot.openMidi[static_cast<size_t>(s)]
                 : model.openMidi[static_cast<size_t>(s)];
-            lo = std::min(lo, open);
+            lo = std::min(lo, open + activeCapo);
             hi = std::max(hi, open + 24);
         }
         keyboard.setTelecasterState(snapshot.articulation, snapshot.legatoMode,
@@ -2591,9 +2822,14 @@ private:
 
         const int hp = static_cast<int>(std::lround(readParam("handPos", 0.f)));
         const int ccHp = static_cast<int>(std::lround(readParam("ccHandPos", 20.f)));
-        const juce::String posTxt = (hp == 0 ? "Open (0-4)" : "Fret " + juce::String(hp) + "-" + juce::String(std::min(24, hp + 4)))
+        const int effStart = hp == 0 ? snapshot.capoFret : std::max(hp, snapshot.capoFret);
+        const juce::String posTxt = (hp == 0 && snapshot.capoFret == 0
+                ? juce::String("Open (0-4)")
+                : "Fret " + juce::String(effStart) + "-" + juce::String(std::min(24, effStart + 4)))
             + (ccHp > 0 ? " | CC " + juce::String(ccHp) : "");
-        drawPill(cursorX, "POSITION", posTxt, Palette::sky);
+        cursorX = drawPill(cursorX, "POSITION", posTxt, Palette::sky);
+        if (snapshot.capoFret > 0)
+            cursorX = drawPill(cursorX, "CAPO", "Fret " + juce::String(snapshot.capoFret), Palette::amber);
 
         // Compact active notes readout on right
         juce::String activeNotes;
@@ -2610,9 +2846,14 @@ private:
         }
         if (activeNotes.isNotEmpty())
         {
-            g.setColour(juce::Colour(Palette::amber));
-            g.setFont(juce::Font(juce::FontOptions("Consolas", 10.f, juce::Font::bold)));
-            g.drawText(activeNotes, 720, 468, 452, 36, juce::Justification::centredRight);
+            const int notesLeft = std::max(720, static_cast<int>(std::ceil(cursorX + 4.f)));
+            const int notesWidth = std::max(0, 1172 - notesLeft);
+            if (notesWidth > 40)
+            {
+                g.setColour(juce::Colour(Palette::amber));
+                g.setFont(juce::Font(juce::FontOptions("Consolas", 10.f, juce::Font::bold)));
+                g.drawText(activeNotes, notesLeft, 468, notesWidth, 36, juce::Justification::centredRight);
+            }
         }
     }
 
@@ -2634,6 +2875,8 @@ private:
     GuitarModelInfo model;
 
     juce::TextButton tabPlayer, tabSettings, tabTuningCc;
+    juce::TextButton capoButton {"Capo: OFF"};
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> capoAttachment;
     juce::TextButton modeToggle, panicButton;
     juce::TextButton midiMode {"MIDI Guitar: OFF"};
     juce::TextButton mpeMode {"MPE: OFF"};

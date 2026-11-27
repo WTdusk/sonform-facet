@@ -4,7 +4,7 @@
 
 SONFORM Facet 是 WTdusk 开发的六弦物理建模电吉他音源。默认调弦从六弦到一弦为 **F2–A2–C3–G3–C4–E4**，每根弦可演奏到 24 品。音源实时合成弦振动，输出干净的 DI 信号，可在后面接入音箱和箱体模拟。
 
-[下载 0.2.0 Windows x64 安装包](https://github.com/WTdusk/sonform-facet/releases/download/v0.2.0/SONFORM-Facet-0.2.0-Windows-x64-Setup.exe) · [发布页和便携 ZIP](https://github.com/WTdusk/sonform-facet/releases/tag/v0.2.0) · [版本说明](RELEASE.md) · [源码许可](LICENSE.md)
+[下载 0.3.0 Windows x64 安装包](https://github.com/WTdusk/sonform-facet/releases/download/v0.3.0/SONFORM-Facet-0.3.0-Windows-x64-Setup.exe) · [发布页和便携 ZIP](https://github.com/WTdusk/sonform-facet/releases/tag/v0.3.0) · [版本说明](RELEASE.md) · [源码许可](LICENSE.md)
 
 ![SONFORM Facet 实际运行界面，显示可演奏的六弦指板、拾音器控件、奏法状态和 MIDI 键盘](docs/images/sonform-facet.png)
 
@@ -22,6 +22,7 @@ SONFORM Facet 是 WTdusk 开发的六弦物理建模电吉他音源。默认调�
 - **吉他控制器**：在顶栏打开 **MIDI Guitar**，按配置用通道 1–6 逐弦输入。可以反转通道顺序，并设置与控制器一致的弯音范围和调弦。
 - **连奏**：在指定弦上重叠两个不同音高，即可击弦、勾弦或滑弦。松开高音会回到仍按住的低品。
 - **扫弦**：打开 **Strum mode**，按住和弦后下扫或上扫。可以调节扫弦时长，也可以选用局部弦区。
+- **物理变调夹（Capo）**：默认关闭且不在视图显示。点击顶栏 **Capo** 或在 **TUNING & CC** 开启后，可在 1–12 品间夹持并在指板上直接左右拖动，各弦有效空弦音高、击勾/滑音回落、扫弦、MPE 与底部键盘可演奏范围同步跟随。
 - **音色**：调节桥位和颈位拾音器混合、掌根闷音与手位。桥档使用拟合的模态参数，颈档按拾音位置计算。
 
 | MIDI 音符号 | 功能 |
@@ -62,7 +63,7 @@ VST3 和独立版位于 `build/TelecasterFACGCE_artefacts/Release/`。仅构建 
 
 SONFORM Facet is a physically modeled six-string electric guitar by WTdusk. Its default tuning is **F2–A2–C3–G3–C4–E4** from low to high, with 24 frets per string. It synthesizes string vibration in real time and sends a clean DI signal for use with your preferred amp and cabinet simulation.
 
-[Windows x64 installer 0.2.0](https://github.com/WTdusk/sonform-facet/releases/download/v0.2.0/SONFORM-Facet-0.2.0-Windows-x64-Setup.exe) · [Release and portable ZIP](https://github.com/WTdusk/sonform-facet/releases/tag/v0.2.0) · [Release notes](RELEASE.md#english)
+[Windows x64 installer 0.3.0](https://github.com/WTdusk/sonform-facet/releases/download/v0.3.0/SONFORM-Facet-0.3.0-Windows-x64-Setup.exe) · [Release and portable ZIP](https://github.com/WTdusk/sonform-facet/releases/tag/v0.3.0) · [Release notes](RELEASE.md#english)
 
 ### Install and play
 
@@ -71,6 +72,7 @@ SONFORM Facet is a physically modeled six-string electric guitar by WTdusk. Its 
 - **Standalone** — Run `SONFORM Facet.exe`. Select your audio device and MIDI input in Settings, or use the on-screen keyboard.
 - **MIDI** — Channel 1 selects strings automatically. Channels 2–7 address the low through high strings individually. Enable **MIDI Guitar** for six-channel controllers, with configurable string order, tuning, and bend range.
 - **Performance** — Overlap notes on a string for hammer-ons, pull-offs, or slides. Use MIDI notes 26–28 for sustain, palm mute, and tapping. Enable **Strum mode**, hold a chord, and trigger downstrokes or upstrokes with notes 21 and 22.
+- **Physical Capo** — Off and hidden by default. Enable **Capo** in the top bar or **TUNING & CC** to clamp frets 1–12 (draggable directly on the neck). Open-string pitches, pull-offs, strumming, MPE, and playable keyboard range follow the capo physically.
 
 ### MPE
 

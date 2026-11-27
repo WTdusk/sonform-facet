@@ -232,6 +232,54 @@ static void checkKeyboardStringIntent()
     require(play(71) == 4, "Manual string selection overrides melody");
 }
 
+static void checkTelecasterCapo()
+{
+    Telecaster tele;
+    tele.prepare(48000);
+    require(tele.currentCapo() == 0, "Default capo must be off");
+    tele.setCapo(2);
+    require(tele.currentCapo() == 2, "Capo fret 2");
+    require(tele.inputNote(1, 41, .8f, false) == -1 && tele.inputNote(1, 42, .8f, false) == -1,
+            "Notes below capo must be unplayable");
+    require(tele.inputNote(1, 43, .8f, false) == 0 && tele.stringView(0).activeFret == 2,
+            "Capo fret acts as open string");
+    require(tele.inputNote(1, 88, .8f, false) == 5 && tele.stringView(5).activeFret == 24,
+            "Fret 24 remains playable with capo");
+    require(tele.inputNote(1, 89, .8f, false) == -1, "Above fret 24 remains unplayable");
+
+    // Pull-off to capo'd open string on dedicated channel.
+    tele.reset();
+    tele.setCapo(2);
+    require(tele.inputNote(2, 43, .8f, false) == 0, "Dedicated capo open");
+    require(tele.inputNote(2, 46, .8f, false) == 0 && tele.stringView(0).activeFret == 5, "Hammer above capo");
+    tele.off(2, 46);
+    require(tele.stringView(0).held && tele.stringView(0).activeFret == 2, "Pull-off returns to capo fret");
+
+    // Moving capo above a held note releases it.
+    tele.setCapo(5);
+    require(!tele.stringView(0).held && tele.stringView(0).pressedMask == 0,
+            "Raising capo past held note must release it");
+
+    // Strum with capo at fret 2 plays capo'd open chord at physical fret 2.
+    tele.reset();
+    tele.setCapo(2);
+    tele.setStrum(true, 20.f);
+    for (int pitch : {43, 47, 50, 57, 62, 66})
+        tele.inputNote(1, pitch, .85f, false);
+    tele.inputNote(1, strumDownNote, .9f, false);
+    for (int i = 0; i < 1200; ++i) tele.tick();
+    for (int s = 0; s < 6; ++s)
+        require(tele.stringView(s).activeFret == 2, "Strum with capo plays physical capo fret");
+
+    // MPE respects capo.
+    tele.reset();
+    tele.setStrum(false, 20.f);
+    tele.setCapo(3);
+    Telecaster::Expression expr{};
+    require(tele.mpeNoteOn(2, 43, .8f, expr) == -1, "MPE below capo rejected");
+    require(tele.mpeNoteOn(2, 44, .8f, expr) == 0 && tele.stringView(0).activeFret == 3, "MPE at capo accepted");
+}
+
 int main()
 {
     try
@@ -240,6 +288,7 @@ int main()
         checkTelecasterStrum();
         checkPartialStrokesAndTransitions();
         checkKeyboardStringIntent();
+        checkTelecasterCapo();
         double maxCents = 0;
         for (int rate : {44100, 48000, 96000})
         {

@@ -34,6 +34,17 @@ class Guitar
 public:
     float pick = .15f, pickup = .35f, mute = 0;
     int handPosition = 0; // 0 = open position, 1..20 = preferred fret span [handPosition, handPosition + 4]
+    int capoFret = 0;
+    void setCapo(int fret)
+    {
+        const int clamped = std::clamp(fret, 0, 12);
+        if (clamped == capoFret) return;
+        capoFret = clamped;
+        for (int s = 0; s < 6; ++s)
+            if (voices[s].note >= 0 && voices[s].note < openMidi[static_cast<size_t>(s)] + capoFret)
+                voices[s].held = false;
+    }
+    int currentCapo() const { return capoFret; }
     void setStringTuning(int s, int midiNote)
     {
         if (s >= 0 && s < 6) openMidi[static_cast<size_t>(s)] = std::clamp(midiNote, 28, 76);
@@ -79,7 +90,7 @@ public:
         if (best < 0 || best >= 6) return -1;
         const int baseMidi = openMidi[static_cast<size_t>(best)];
         const int fret = note - baseMidi;
-        if (fret < 0 || fret > 24) return -1;
+        if (fret < capoFret || fret > 24) return -1;
         auto& v = voices[best];
         const auto spec = strings[best];
         v.note = note;
@@ -118,19 +129,24 @@ public:
         for (int s = 0; s < 6; ++s)
         {
             const int fret = note - openMidi[static_cast<size_t>(s)];
-            if (fret < 0 || fret > 24) continue;
+            if (fret < capoFret || fret > 24) continue;
             const auto& v = voices[s];
             int score = 0;
-            if (pos == 0)
+            if (fret == capoFret)
             {
-                score = fret;
+                score = 0;
+            }
+            else if (pos == 0)
+            {
+                score = fret - capoFret;
             }
             else
             {
-                // Prefer frets inside the active [pos, pos + 4] hand position box
-                if (fret >= pos && fret <= pos + 4) score = fret - pos;
-                else if (fret < pos) score = 20 + (pos - fret) * 4;
-                else score = 20 + (fret - (pos + 4)) * 4;
+                // Prefer frets inside the active [effPos, effPos + 4] hand position box
+                const int effPos = std::max(pos, capoFret);
+                if (fret >= effPos && fret <= effPos + 4) score = fret - effPos;
+                else if (fret < effPos) score = 20 + (effPos - fret) * 4;
+                else score = 20 + (fret - (effPos + 4)) * 4;
             }
             if (v.held && v.note >= 0) score += 64;
             if (v.note == note && v.channel == channel) score -= 128;

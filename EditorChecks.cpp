@@ -217,6 +217,53 @@ static bool checkMpePerString(juce::AudioProcessor& processor, juce::TextButton&
     return autoRestored && !fixed->isVisible();
 }
 
+static bool checkCapo(juce::AudioProcessor& processor, juce::AudioProcessorEditor& editor)
+{
+    auto* capoBtn = findControl<juce::TextButton>(editor, "Capo: OFF");
+    if (!capoBtn || capoBtn->getParentComponent() != &editor || !capoBtn->isVisible()
+        || capoBtn->getBounds().isEmpty() || capoBtn->getToggleState())
+        return false;
+
+    auto plays = [&](int note)
+    {
+        processor.reset();
+        juce::AudioBuffer<float> audio(2, 256);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, note, .8f), 0);
+        processor.processBlock(audio, midi);
+        return audio.getMagnitude(0, audio.getNumSamples()) > .00001f;
+    };
+
+    if (!plays(41)) return false;
+    capoBtn->setToggleState(true, juce::sendNotificationSync);
+    if (capoBtn->getButtonText() != "Capo: F2") return false;
+    if (plays(41) || !plays(43)) return false;
+
+    juce::MemoryBlock saved;
+    processor.getStateInformation(saved);
+    std::unique_ptr<juce::AudioProcessor> restored(createPluginFilter());
+    restored->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    juce::AudioProcessorParameter* capoOnParam = nullptr;
+    for (auto* param : restored->getParameters())
+        if (auto* id = dynamic_cast<juce::AudioProcessorParameterWithID*>(param); id && id->paramID == "capoOn")
+            capoOnParam = param;
+    if (!capoOnParam || capoOnParam->getValue() != 1.f) return false;
+
+    auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), static_cast<int>(saved.getSize()));
+    if (!xml) return false;
+    auto legacyState = juce::ValueTree::fromXml(*xml);
+    legacyState.removeChild(legacyState.getChildWithProperty("id", "capoOn"), nullptr);
+    legacyState.removeChild(legacyState.getChildWithProperty("id", "capoFret"), nullptr);
+    juce::AudioProcessor::copyXmlToBinary(*legacyState.createXml(), saved);
+    restored->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    if (capoOnParam->getValue() != 0.f) return false;
+
+    capoBtn->setToggleState(false, juce::sendNotificationSync);
+    const bool restoredOff = capoBtn->getButtonText() == "Capo: OFF" && plays(41);
+    processor.reset();
+    return restoredOff;
+}
+
 // Measure complete processor callbacks, including event dispatch, voicing and output filters.
 static void benchmark(double rate, int block, bool strum)
 {
@@ -303,6 +350,11 @@ int main(int argc, char** argv)
     if (!checkMpePerString(*processor, *mpeMode, *settings))
     {
         std::cerr << "MPE fixed-string routing, editor or state failed\n";
+        return 1;
+    }
+    if (!checkCapo(*processor, *editor))
+    {
+        std::cerr << "Capo routing, editor or state failed\n";
         return 1;
     }
     auto* range = findControl<juce::ComboBox>(*settings, "All strings");

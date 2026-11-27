@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SONFORMFacet VERSION 0.2.0 LANGUAGES C CXX)
+project(SONFORMFacet VERSION 0.3.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 
 set(string_spec "${CMAKE_CURRENT_SOURCE_DIR}/data/EXL110-10-46.json")
@@ -25,7 +25,7 @@ add_test(NAME guitar_dsp COMMAND GuitarChecks)
 option(GUITAR_PLUGIN "Build SONFORM Facet as VST3 and Standalone" ON)
 if(GUITAR_PLUGIN)
     add_subdirectory(JUCE-9.0.2 juce EXCLUDE_FROM_ALL)
-    juce_add_plugin(TelecasterFACGCE COMPANY_NAME "SONFORM"
+    juce_add_plugin(TelecasterFACGCE COMPANY_NAME "WTdusk"
         BUNDLE_ID com.sonform.telecasterfacgce PLUGIN_MANUFACTURER_CODE Hpmd PLUGIN_CODE Tfac
         PRODUCT_NAME "SONFORM Facet" PLUGIN_NAME "SONFORM: Facet" FORMATS VST3 Standalone
         IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE COPY_PLUGIN_AFTER_BUILD FALSE)

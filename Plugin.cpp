@@ -45,6 +45,8 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
         addF("volume", "Guitar volume", 0, 1, .85f);
         addF("tone", "Guitar tone", 0, 1, 1.f);
         addI("handPos", "Fret hand position", 0, 20, 0);
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("capoOn", 1), "Capo", false));
+        addI("capoFret", "Capo fret", 1, 12, 2);
 
         for (int s = 0; s < 6; ++s)
         {
@@ -106,6 +108,8 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
     std::atomic<float>* volume = state.getRawParameterValue("volume");
     std::atomic<float>* tone = state.getRawParameterValue("tone");
     std::atomic<float>* handPos = state.getRawParameterValue("handPos");
+    std::atomic<float>* capoOn = state.getRawParameterValue("capoOn");
+    std::atomic<float>* capoFret = state.getRawParameterValue("capoFret");
     std::array<std::atomic<float>*, 6> tuneParams{};
     std::atomic<float>* ccHandPos = state.getRawParameterValue("ccHandPos");
     std::atomic<float>* ccMute = state.getRawParameterValue("ccMute");
@@ -170,6 +174,10 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
             guitar.setStringTuning(s, defaultOpenMidi(s) + offset);
         }
         const int pos = static_cast<int>(std::lround(handPos->load(std::memory_order_relaxed)));
+        const int capo = capoOn->load(std::memory_order_relaxed) >= 0.5f
+            ? std::clamp(static_cast<int>(std::lround(capoFret->load(std::memory_order_relaxed))), 1, 12)
+            : 0;
+        guitar.setCapo(capo);
 #if TELECASTER_FACGCE
         guitar.setHandPosition(pos);
 #else
@@ -188,7 +196,7 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
             {
                 case UiEvent::Kind::fretPluck:
                 {
-                    if (ev.a < 0 || ev.a >= 6 || ev.b < 0 || ev.b > 24) break;
+                    if (ev.a < 0 || ev.a >= 6 || ev.b < guitar.currentCapo() || ev.b > 24) break;
                     const int note = guitar.stringOpenMidi(ev.a) + ev.b;
 #if TELECASTER_FACGCE
                     if (mpeMode)
@@ -207,7 +215,7 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
                 }
                 case UiEvent::Kind::fretRelease:
                 {
-                    if (ev.a < 0 || ev.a >= 6 || ev.b < 0 || ev.b > 24) break;
+                    if (ev.a < 0 || ev.a >= 6 || ev.b < guitar.currentCapo() || ev.b > 24) break;
                     const int note = guitar.stringOpenMidi(ev.a) + ev.b;
 #if TELECASTER_FACGCE
                     guitar.off(mpeMode ? Telecaster::firstEditorChannel + ev.a : ev.a + 2, note, 0.f);
@@ -293,6 +301,7 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
         fretboardState.handPosition.store(guitar.handPosition, std::memory_order_relaxed);
         fretboardState.slideMs.store(0.f, std::memory_order_relaxed);
 #endif
+        fretboardState.capoFret.store(guitar.currentCapo(), std::memory_order_relaxed);
         fretboardState.outputPeak.store(peak, std::memory_order_relaxed);
     }
 
@@ -631,16 +640,20 @@ public:
             if (xml->hasTagName(state.state.getType()))
             {
                 auto restored = juce::ValueTree::fromXml(*xml);
-#if TELECASTER_FACGCE
-                for (const auto* id : {"strum", "strumTime", "stringIntent", "strumRange", "mpe", "mpeBendRange", "mpeByString"})
+                auto backfill = [&](const char* id)
                 {
-                    if (restored.getChildWithProperty("id", id).isValid()) continue;
+                    if (restored.getChildWithProperty("id", id).isValid()) return;
                     const auto* parameter = state.getParameter(id);
                     juce::ValueTree value("PARAM");
                     value.setProperty("id", id, nullptr);
                     value.setProperty("value", parameter->convertFrom0to1(parameter->getDefaultValue()), nullptr);
                     restored.appendChild(value, nullptr);
-                }
+                };
+                for (const auto* id : {"capoOn", "capoFret"})
+                    backfill(id);
+#if TELECASTER_FACGCE
+                for (const auto* id : {"strum", "strumTime", "stringIntent", "strumRange", "mpe", "mpeBendRange", "mpeByString"})
+                    backfill(id);
 #endif
                 state.replaceState(restored);
             }

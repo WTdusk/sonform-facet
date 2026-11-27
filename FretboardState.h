@@ -31,6 +31,7 @@ struct FretboardSnapshot
     int articulation = 0; // 0: hostControl, 1: sustain, 2: palmMute, 3: tapping
     int legatoMode = 1;   // 0: off, 1: hammerPull, 2: slide
     int handPosition = 0; // 0..20 (0 = open position)
+    int capoFret = 0;     // 0 = off, 1..12 = physical capo fret
     float slideMs = 0.f;
     float outputPeak = 0.f;
     int lastString = -1;
@@ -59,6 +60,7 @@ struct AtomicFretboardState
     std::atomic<int> articulation{0};
     std::atomic<int> legatoMode{1};
     std::atomic<int> handPosition{0};
+    std::atomic<int> capoFret{0};
     std::atomic<float> slideMs{0.f};
     std::atomic<float> outputPeak{0.f};
     std::atomic<int> lastString{-1};
@@ -98,6 +100,7 @@ struct AtomicFretboardState
         snap.articulation = articulation.load(std::memory_order_relaxed);
         snap.legatoMode = legatoMode.load(std::memory_order_relaxed);
         snap.handPosition = handPosition.load(std::memory_order_relaxed);
+        snap.capoFret = capoFret.load(std::memory_order_relaxed);
         snap.slideMs = slideMs.load(std::memory_order_relaxed);
         snap.outputPeak = outputPeak.load(std::memory_order_relaxed);
         snap.lastString = lastString.load(std::memory_order_relaxed);
