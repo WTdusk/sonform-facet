@@ -85,6 +85,7 @@ private:
     double attackDecay = 1, pullDecay = 1, onsetStep = 1, timbreStep = 1;
     float mute = 0, slideMs = 0;
     int handPosition = 0;
+    int capoFret = 0;
     Articulation selected = Articulation::hostControl;
     int lockedString = -1;
     bool melodyFirst = false;
@@ -105,10 +106,12 @@ private:
 
     int fretCost(int fret) const noexcept
     {
-        if (handPosition == 0) return fret;
-        if (fret < handPosition) return 20 + (handPosition - fret) * 4;
-        if (fret > handPosition + 4) return 20 + (fret - handPosition - 4) * 4;
-        return fret - handPosition;
+        if (fret == capoFret) return 0;
+        if (handPosition == 0) return fret - capoFret;
+        const int effPos = std::max(handPosition, capoFret);
+        if (fret < effPos) return 20 + (effPos - fret) * 4;
+        if (fret > effPos + 4) return 20 + (fret - effPos - 4) * 4;
+        return fret - effPos;
     }
 
     void startStrum(bool upstroke, float velocity, int range)
@@ -125,7 +128,7 @@ private:
         fixed.cost = 0;
         unsigned fixedMask = 0;
         for (int s = 0; s < 6; ++s)
-            for (int note = openMidi[s] + 24; note >= openMidi[s]; --note)
+            for (int note = openMidi[s] + 24; note >= openMidi[s] + capoFret; --note)
                 if (chord[s + 1][note] > 0.f)
                 {
                     fixed.notes[s] = note;
@@ -149,7 +152,7 @@ private:
                 {
                     const unsigned bit = 1u << s;
                     const int fret = note - openMidi[s];
-                    if ((mask & bit) || fret < 0 || fret > 24) continue;
+                    if ((mask & bit) || fret < capoFret || fret > 24) continue;
                     auto& next = voicings[mask | bit];
                     const int cost = current.cost + fretCost(fret);
                     if (next.cost >= 0 && next.cost <= cost) continue;
@@ -227,10 +230,11 @@ private:
         v.articulation = selected;
         const bool tapping = selected == Articulation::tapping;
         const int baseOpen = openMidi[static_cast<size_t>(string)];
+        const int minPlayable = baseOpen + capoFret;
         const int playedFret = note - baseOpen;
         const float duration = v.transitionChannel == v.channel ? v.nextSlideMs : slideMs;
         v.transitionChannel = 0;
-        if (!tapping && duration > 0 && note > baseOpen && v.note > baseOpen)
+        if (!tapping && duration > 0 && note > minPlayable && v.note > minPlayable)
         {
             const int fret = std::clamp(note - baseOpen, 0, 5);
             const double fundamental = 440 * std::exp2((note - 69) / 12.0);
@@ -354,15 +358,33 @@ public:
         for (int fret = 0; fret <= 24; ++fret)
         {
             const int newFret = oldOpen + fret - newOpen;
-            if (newFret >= 0 && newFret <= 24) voice.pressed[newFret] = oldPressed[fret];
+            if (newFret >= capoFret && newFret <= 24) voice.pressed[newFret] = oldPressed[fret];
         }
-        if (voice.note < newOpen || voice.note > newOpen + 24)
+        if (voice.note < newOpen + capoFret || voice.note > newOpen + 24)
         {
             voice.held = false;
             voice.pedalHeld = false;
             voice.pressed.fill(0);
         }
     }
+    void setCapo(int fret) noexcept
+    {
+        const int clamped = std::clamp(fret, 0, 12);
+        if (clamped == capoFret) return;
+        capoFret = clamped;
+        for (int s = 0; s < 6; ++s)
+        {
+            auto& voice = voices[s];
+            for (int f = 0; f < capoFret; ++f) voice.pressed[static_cast<size_t>(f)] = 0.f;
+            if (voice.note >= 0 && voice.note < openMidi[static_cast<size_t>(s)] + capoFret)
+            {
+                voice.held = false;
+                voice.pedalHeld = false;
+                voice.pressed.fill(0);
+            }
+        }
+    }
+    int currentCapo() const noexcept { return capoFret; }
     int stringOpenMidi(int s) const noexcept
     {
         return (s >= 0 && s < 6) ? openMidi[static_cast<size_t>(s)] : 41;
@@ -464,7 +486,7 @@ public:
         {
             if (target >= 0 && s != target) continue;
             const int fret = note - openMidi[s];
-            if (fret < 0 || fret > 24) continue;
+            if (fret < capoFret || fret > 24) continue;
             const auto& v = voices[s];
             const bool retrigger = v.expressive && v.held && v.channel == channel && v.note == note;
             const int score = fretCost(fret) + (retrigger ? -256 : v.held && v.note >= 0 ? 128 : 0);
@@ -534,17 +556,17 @@ public:
             if (note < 0 && v.transitionChannel == channel) v.transitionChannel = 0;
             if (v.channel != channel) continue;
             const int baseOpen = openMidi[static_cast<size_t>(s)];
-            const bool currentFret = note == v.note && note >= baseOpen && note <= baseOpen + 24;
+            const bool currentFret = note == v.note && note >= baseOpen + capoFret && note <= baseOpen + 24;
             // With no release velocity, model a light lift of the departing finger.
             const float lift = releaseVelocity > 0 ? releaseVelocity
                              : currentFret ? .45f * v.pressed[note - baseOpen] : 0;
             if (note < 0) v.pressed.fill(0);
-            else if (note >= baseOpen && note <= baseOpen + 24) v.pressed[note - baseOpen] = 0;
+            else if (note >= baseOpen + capoFret && note <= baseOpen + 24) v.pressed[note - baseOpen] = 0;
             if (note >= 0 && note != v.note) continue;
             bool returnedToHeldFret = false;
             if (note >= 0 && v.dedicated && v.held && (legato != LegatoMode::off || v.transitionChannel == channel))
             {
-                for (int fret = 24; fret >= 0; --fret)
+                for (int fret = 24; fret >= capoFret; --fret)
                     if (v.pressed[fret] > 0)
                     {
                         changeFret(v, s, baseOpen + fret, baseOpen + fret < note ? lift : v.pressed[fret]);
@@ -658,7 +680,7 @@ public:
             // Channels 2..7 explicitly address strings 6..1.
             if (target >= 0 && s != target) continue;
             int fret = note - openMidi[static_cast<size_t>(s)];
-            if (fret < 0 || fret > 24) continue;
+            if (fret < capoFret || fret > 24) continue;
             const auto& v = voices[s];
             int score = fretCost(fret);
             if (v.held && v.note >= 0) score += 64;
@@ -773,7 +795,7 @@ public:
             {
                 auto& pending = stroke[s];
                 if (pending.note < 0 || pending.delay-- > 0) continue;
-                if (pending.note >= openMidi[s] && pending.note <= openMidi[s] + 24)
+                if (pending.note >= openMidi[s] + capoFret && pending.note <= openMidi[s] + 24)
                 {
                     auto& voice = voices[s];
                     voice.dedicated = false;
