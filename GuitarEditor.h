@@ -61,6 +61,8 @@ struct GuitarModelInfo
 
 inline juce::String keyswitchFullName(int midiNote)
 {
+    if (const int m = legatoForKey(midiNote); m >= 3)
+        return juce::String(midiNote) + "  |  " + legatoNames[m];
     if (midiNote == 29) return "Automatic string selection";
     if (midiNote >= 30 && midiNote <= 35) return "Lock string " + juce::String(36 - midiNote);
     switch (midiNote)
@@ -365,9 +367,10 @@ private:
     {
         if (isKeyswitch(midiNote, model.isTelecaster))
         {
-            const bool isLegatoSwitch = midiNote >= 23 && midiNote <= 25;
+            const int slideMode = legatoForKey(midiNote);
+            const bool isLegatoSwitch = slideMode >= 0;
             const bool active =
-                (midiNote >= 29 && selectedString == midiNote - 30) ||
+                (midiNote >= 29 && midiNote <= 35 && selectedString == midiNote - 30) ||
                 (midiNote == 23 && activeLegato == 0) ||
                 (midiNote == 24 && activeLegato == 1) ||
                 (midiNote == 25 && activeLegato == 2) ||
@@ -1867,7 +1870,7 @@ public:
             setupSwitchBtn(artTap, "Tapping", "E1", Palette::emerald, 28, 0.8f);
             setupSwitchBtn(legOff, "Off", "B0", Palette::inkSecondary, 23, 0.8f);
             setupSwitchBtn(legHammer, "Hammer / Pull", "C1", Palette::sky, 24, 0.8f);
-            setupSwitchBtn(legSlide, "Slide", "C#1", Palette::sky, 25, 0.7f);
+            setupSwitchBtn(legSlide, "Legato slide", "MIDI 25", Palette::sky, 25, 0.7f);
 
             slideSlider.setSliderStyle(juce::Slider::LinearHorizontal);
             slideSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
@@ -1946,7 +1949,7 @@ public:
             legOff.setToggleState(snap.legatoMode == 0, juce::dontSendNotification);
             legHammer.setToggleState(snap.legatoMode == 1, juce::dontSendNotification);
             legSlide.setToggleState(snap.legatoMode == 2, juce::dontSendNotification);
-            slideSlider.setEnabled(snap.legatoMode == 2);
+            slideSlider.setEnabled(snap.legatoMode >= 2);
         }
     }
 
@@ -1976,10 +1979,10 @@ public:
         if (model.isTelecaster)
         {
             g.drawText("ARTICULATION (KEYSWITCHES D1 - E1)", 20, 52, 400, 18, juce::Justification::centredLeft);
-            g.drawText("LEGATO MODE (KEYSWITCHES B0 - C#1)", 20, 146, 400, 18, juce::Justification::centredLeft);
-            g.drawText("SLIDE DURATION", 20, 240, 200, 18, juce::Justification::centredLeft);
+            g.drawText("LEGATO MODE", 20, 146, 400, 18, juce::Justification::centredLeft);
+            g.drawText("SLIDE DURATION", 20, 224, 200, 18, juce::Justification::centredLeft);
             g.setColour(juce::Colour(Palette::sky));
-            g.drawText(juce::String(juce::roundToInt(slideSlider.getValue())) + " ms", 460, 240, 80, 18, juce::Justification::centredRight);
+            g.drawText(juce::String(juce::roundToInt(slideSlider.getValue())) + " ms", 460, 224, 80, 18, juce::Justification::centredRight);
             g.setColour(juce::Colour(Palette::inkSecondary));
             g.drawText("PICKUP SELECTOR (3-WAY)", 20, 320, 300, 18, juce::Justification::centredLeft);
             const auto duration = strumSlider.getBounds().withY(367).withHeight(18);
@@ -2022,7 +2025,7 @@ public:
             legHammer.setBounds(197, 172, 166, 42);
             legSlide.setBounds(374, 172, 166, 42);
 
-            slideSlider.setBounds(20, 264, 520, 32);
+            slideSlider.setBounds(20, 241, 520, 32);
 
             pkBridge.setBounds(20, 346, 166, 40);
             pkMiddle.setBounds(197, 346, 166, 40);
@@ -2555,7 +2558,7 @@ public:
     void paintOverChildren(juce::Graphics& g) override
     {
         // Floating full-name tooltip callout above hovered Keyswitch key
-        if (model.isTelecaster && hoveredKeyboardNote >= strumDownNote && hoveredKeyboardNote <= 35)
+        if (model.isTelecaster && ((hoveredKeyboardNote >= strumDownNote && hoveredKeyboardNote <= 35) || legatoForKey(hoveredKeyboardNote) >= 0))
         {
             const juce::String fullText = keyswitchFullName(hoveredKeyboardNote);
             if (fullText.isNotEmpty())
@@ -2636,7 +2639,7 @@ private:
 
     void fitKeyboard()
     {
-        viewLow = model.isTelecaster ? strumDownNote : 36;
+        viewLow = model.isTelecaster ? 14 : 36;
         viewHigh = 88;
         layoutKeyboard();
     }
@@ -2807,9 +2810,9 @@ private:
                 legName = "Off (B0)";
                 legCol = Palette::inkSecondary;
             }
-            else if (snapshot.legatoMode == 2)
+            else if (snapshot.legatoMode >= 2 && snapshot.legatoMode < static_cast<int>(legatoKeys.size()))
             {
-                legName = "Slide " + juce::String(juce::roundToInt(std::max(40.f, snapshot.slideMs))) + " ms (C#1)";
+                legName = juce::String(legatoNames[snapshot.legatoMode]) + " " + juce::String(juce::roundToInt(snapshot.slideMs)) + " ms";
             }
             cursorX = drawPill(cursorX, "LEGATO", legName, legCol);
         }

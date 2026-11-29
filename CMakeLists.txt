@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SONFORMFacet VERSION 0.3.0 LANGUAGES C CXX)
+project(SONFORMFacet VERSION 0.4.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 
 set(string_spec "${CMAKE_CURRENT_SOURCE_DIR}/data/EXL110-10-46.json")

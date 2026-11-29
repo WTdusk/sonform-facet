@@ -227,10 +227,10 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
                 case UiEvent::Kind::keyswitch:
                 {
 #if TELECASTER_FACGCE
-                    if (ev.a == 25)
+                    if (legatoForKey(ev.a) >= 2)
                     {
                         const float ms = slideTime->load(std::memory_order_relaxed);
-                        guitar.setLegatoMode(2, ms);
+                        guitar.setLegatoMode(legatoForKey(ev.a), ms);
                     }
                     else
                     {
@@ -426,8 +426,8 @@ public:
                         strumTime->load(), static_cast<int>(strumRange->load()));
         guitar.setMute(muteVal);
         const float hostSlideMs = slideTime->load(std::memory_order_relaxed);
-        if (hostSlideMs != lastHostSlideMs && guitar.activeLegatoMode() == 2)
-            guitar.setLegatoMode(2, hostSlideMs);
+        if (hostSlideMs != lastHostSlideMs && guitar.activeLegatoMode() >= 2)
+            guitar.setLegatoMode(guitar.activeLegatoMode(), hostSlideMs);
         lastHostSlideMs = hostSlideMs;
 #else
         guitar.pick = pick->load();
@@ -493,7 +493,7 @@ public:
                 render(event.samplePosition);
                 const auto msg = event.getMessage();
                 const int note = msg.getNoteNumber();
-                if (msg.isNoteOn() && (note >= 36 || (note >= 23 && note <= 28)))
+                if (msg.isNoteOn() && (note >= 36 || legatoForKey(note) >= 0 || (note >= 23 && note <= 28)))
                     publishPlayedNote(guitar.on(1, note, msg.getFloatVelocity(), -1), note);
                 else if (msg.isNoteOff())
                     guitar.off(1, note, msg.getFloatVelocity());
@@ -517,7 +517,7 @@ public:
                     const int note = msg.getNoteNumber();
                     if (msg.isNoteOff())
                         keyboardState.processNextMidiEvent(msg);
-                    if (mpe.isMember(ch) && (!mpeStringMode || ch <= 7) && note >= 36)
+                    if (mpe.isMember(ch) && (!mpeStringMode || ch <= 7) && note >= 36 && legatoForKey(note) < 0)
                     {
                         const int target = mpeStringMode ? midiGuitarString(ch - 1, lowStringFirst) : -1;
                         if (msg.isNoteOn())
@@ -530,7 +530,7 @@ public:
                         else
                             mpe.noteOff(guitar, msg);
                     }
-                    else if (ch == 1 && msg.isNoteOn() && note >= 23 && note <= 28)
+                    else if (ch == 1 && msg.isNoteOn() && (legatoForKey(note) >= 0 || (note >= 23 && note <= 28)))
                         guitar.on(1, note, msg.getFloatVelocity(), -1);
                     continue;
                 }

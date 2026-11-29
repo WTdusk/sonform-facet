@@ -232,6 +232,31 @@ static void checkKeyboardStringIntent()
     require(play(71) == 4, "Manual string selection overrides melody");
 }
 
+static void checkSingleSlideMode()
+{
+    for (const int key : {14, 15, 16, 17, 18, 25, 120})
+    {
+        Telecaster tele;
+        tele.prepare(48000);
+        tele.inputNote(1, key, .8f, false);
+        require(tele.activeLegatoMode() == 2, "Slide keys select one legato mode");
+        const int string = tele.inputNote(1, 69, .8f, false);
+        require(string >= 0 && tele.stringView(string).slideFromFret < 0, "No automatic slide on attack");
+        for (int i = 0; i < 500; ++i) tele.tick();
+        require(tele.inputNote(1, 71, .99f, false) == string
+                    && tele.stringView(string).slideFromFret >= 0,
+                "Keyboard overlap slides on the original string");
+        tele.off(1, 69);
+        for (int i = 0; i < 8000; ++i) tele.tick();
+        const int target = 71 - tele.stringOpenMidi(string);
+        require(tele.stringView(string).activeFret == target && tele.stringView(string).slideFromFret < 0,
+                "Slide settles at the destination fret");
+        tele.off(1, 71);
+        require(!tele.stringView(string).held && tele.stringView(string).activeFret == target,
+                "Release does not start a slide");
+    }
+}
+
 static void checkTelecasterCapo()
 {
     Telecaster tele;
@@ -288,6 +313,7 @@ int main()
         checkTelecasterStrum();
         checkPartialStrokesAndTransitions();
         checkKeyboardStringIntent();
+        checkSingleSlideMode();
         checkTelecasterCapo();
         double maxCents = 0;
         for (int rate : {44100, 48000, 96000})

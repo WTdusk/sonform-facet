@@ -3,6 +3,18 @@
 #include <atomic>
 #include <cstdint>
 
+// Entries are indexed by the engine's LegatoMode (also used in UI telemetry).
+inline constexpr std::array<int, 3> legatoKeys{23, 24, 25};
+inline constexpr std::array<const char*, 3> legatoNames{"Off", "Hammer / Pull", "Legato slide"};
+inline int legatoForKey(int note) noexcept
+{
+    for (int i = 0; i < static_cast<int>(legatoKeys.size()); ++i)
+        if (note == legatoKeys[i]) return i;
+    // Older sessions select the same slide mode with their original keyswitch.
+    if ((note >= 14 && note <= 18) || note == 120) return 2;
+    return -1;
+}
+
 inline constexpr int strumDownNote = 21;
 inline constexpr int strumUpNote = 22;
 

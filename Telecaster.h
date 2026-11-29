@@ -43,6 +43,7 @@ private:
     struct Mode
     {
         std::complex<double> wave{}, step{};
+        double slideColour = 1, colourStart = 1, colourTarget = 1, crossingLift = 0;
         double neckDelta = 0, slideStart = 0, slideTarget = 0;
         double frequency = 0, decay = 0, attackDelta = 0, expressionGain = 1;
     };
@@ -52,6 +53,11 @@ private:
         struct RingingMode { std::complex<double> wave{}, step{}; };
         std::array<RingingMode, 48> outgoing{};
         int slideAge = 0, slideLength = 0, slideFromNote = -1;
+        double fingerStart = 0, fingerNote = 0, soundingStart = 0, soundingNote = 0;
+        double crownTarget = 0, crownMix = 0, crownLow = 0;
+        std::array<std::complex<double>, 3> fretContact{};
+        double contactDip = 0;
+        double endLengthRatio = 1; // Target vibrating length relative to the start.
         int contactSamples = 0;
         double contactProgress = 0, contactStep = 0;
         int note = -1, channel = 0;
@@ -83,6 +89,9 @@ private:
     std::array<int, 6> openMidi{41, 45, 48, 55, 60, 64};
     double rate = 48000, release = 1, retriggerDecay = 1;
     double attackDecay = 1, pullDecay = 1, onsetStep = 1, timbreStep = 1;
+    double crownFilterStep = 1, crownMixStep = 1, contactRecovery = 1;
+    std::array<double, std::tuple_size_v<decltype(Voice::modes)>> risingCrownShape{};
+    std::array<std::complex<double>, 3> fretContactStep{};
     float mute = 0, slideMs = 0;
     int handPosition = 0;
     int capoFret = 0;
@@ -225,6 +234,45 @@ private:
         return std::clamp(v.expression.timbre + zoneExpression.timbre, -1.f, 1.f);
     }
 
+    void exciteFretContact(Voice& v, int string, double crossings, double fretsPerSecond)
+    {
+        // Project the remaining string displacement and velocity onto a newly
+        // exposed crown, one semitone farther from the bridge on a down-slide.
+        constexpr double lengthChange = 1. - .9438743126816935;
+        double displacement = 0, energy = 0;
+        for (size_t h = 0; h < v.modes.size(); ++h)
+        {
+            const auto wave = v.modes[h].wave;
+            energy += std::norm(wave);
+            displacement += (wave.imag() + .25 * wave.real())
+                          * std::sin(3.141592653589793 * (h + 1) * lengthChange);
+        }
+        const double ringing = std::sqrt(energy);
+        const double speed = std::sqrt(fretsPerSecond / (fretsPerSecond + 55.));
+        const double force = ringing * std::tanh((string < 3 ? 2. : 1.) * displacement / (ringing + 1.e-12));
+        const double impulse = force * speed * std::sqrt(crossings) * (string < 3 ? .60 : .16);
+        // Short, damped bridge/string responses to the support handover.
+        // The excitation dies with the string, including a softly picked long note.
+        constexpr double weights[] = {1., .65, .35};
+        for (size_t i = 0; i < v.fretContact.size(); ++i)
+            v.fretContact[i] += impulse * weights[i];
+        v.contactDip = std::min(.28, v.contactDip + .16 * speed * crossings);
+    }
+
+    // An advancing crown intercepts the old sounding span at 1 - 2^(-1/12).
+    // Modal quadrature gives a signed local motion proxy. Its magnitude follows
+    // the ringing string, so a quiet tail produces a correspondingly small impact.
+    void catchRisingCrown(Voice& v, double fretsPerSecond)
+    {
+        double motion = 0.;
+        for (size_t h = 0; h < risingCrownShape.size(); ++h)
+            motion += risingCrownShape[h] * v.modes[h].wave.real();
+        const double impulse = .12 * motion * std::sqrt(fretsPerSecond / (55. + fretsPerSecond));
+        v.fretContact[0] += impulse;
+        v.fretContact[1] += .45 * impulse;
+        v.fretContact[2] += .18 * impulse;
+    }
+
     void changeFret(Voice& v, int string, int note, float velocity)
     {
         v.articulation = selected;
@@ -238,15 +286,36 @@ private:
         {
             const int fret = std::clamp(note - baseOpen, 0, 5);
             const double fundamental = 440 * std::exp2((note - 69) / 12.0);
+            const double interval = note - (v.slideLength ? v.soundingNote : v.note);
+            // Dry FACGCE Tele, measured relative to each string's pre-slide sustain.
+            // Indices run from the low F to the high E. Bound the tilt for long shifts.
+            constexpr double upTilt[] = { 2., -10., -14., -9., -.5, -4. };
+            constexpr double downTilt[] = { 1., 12., 15., 13., 6., 15. };
+            const double amount = std::min(1., std::abs(interval) / 7.);
+            const double lowDb = interval > 0 ? -1.5 : .5;
+            const double tilt = interval > 0 ? upTilt[string] : downTilt[string];
             for (size_t h = 0; h < v.modes.size(); ++h)
             {
                 auto& mode = v.modes[h];
+                const double upper = std::clamp((fundamental * (h + 1) - 1450.) / 550., 0., 1.);
+                mode.crossingLift = amount * (.16 + .65 * upper);
+                // On the plain strings a sliding contact suppresses the second and
+                // third partials differently. Apply the observed tilt to ringing modes.
+                const double plainWeight = std::clamp((string - 2.) / 3., 0., 1.);
+                const double contactDb = (h == 1 ? -13. : h == 2 ? -18. : 0.) * plainWeight
+                                       * std::min(1., std::abs(interval));
+                mode.colourStart = mode.slideColour;
+                mode.colourTarget = std::pow(10., (amount * (lowDb + upper * tilt) + contactDb) / 20.);
                 mode.slideStart = mode.frequency;
                 const auto& target = teleModes[string][fret][h];
                 mode.slideTarget = fundamental * (h + 1) * (1 + target.stretch);
                 mode.decay = fretDecay(target.decay, string, playedFret);
             }
-            v.slideFromNote = v.note;
+            // An interrupted gesture starts at the current contact, including mid-transfer.
+            v.fingerStart = v.fingerNote = v.slideLength ? v.fingerNote : v.note;
+            v.soundingStart = v.soundingNote = v.slideLength ? v.soundingNote : v.note;
+            v.endLengthRatio = std::exp2((v.fingerStart - note) / 12.);
+            v.slideFromNote = static_cast<int>(std::lround(v.fingerStart));
             v.slideAge = 0;
             v.slideLength = std::max(1, static_cast<int>(std::lround(rate * duration * .001)));
             v.note = note;
@@ -287,6 +356,7 @@ private:
             old.wave = mode.wave * (gain * (1 + pickupMix * mode.neckDelta)) + old.wave * outgoingGain;
             mode.neckDelta = neckWeights[string][playedFret][h];
             old.step = mode.step;
+            mode.slideColour = 1;
             outgoingSample += old.wave.imag();
             // A longer string inherits only the motion of its previously
             // vibrating section. The modal overlap falls with harmonic index.
@@ -398,9 +468,9 @@ public:
     int currentHandPosition() const noexcept { return handPosition; }
     void setLegatoMode(int mode, float customSlideMs = 140.f) noexcept
     {
-        const int m = std::clamp(mode, 0, 2);
+        const int m = std::clamp(mode, 0, static_cast<int>(LegatoMode::slide));
         legato = static_cast<LegatoMode>(m);
-        slideMs = (legato == LegatoMode::slide) ? std::clamp(customSlideMs, 40.f, 320.f) : 0.f;
+        slideMs = (m >= 2) ? std::clamp(customSlideMs, 40.f, 320.f) : 0.f;
     }
     int activeArticulation() const noexcept { return static_cast<int>(selected); }
     int activeLegatoMode() const noexcept { return static_cast<int>(legato); }
@@ -424,7 +494,7 @@ public:
         if (v.slideLength > 0 && v.slideFromNote >= baseOpen)
         {
             out.slideFromFret = std::clamp(v.slideFromNote - baseOpen, 0, 24);
-            out.slideProgress = std::clamp(static_cast<float>(v.slideAge) / static_cast<float>(v.slideLength), 0.f, 1.f);
+            out.slideProgress = std::clamp(v.note == v.slideFromNote ? 0.f : static_cast<float>((v.fingerNote - v.slideFromNote) / (v.note - v.slideFromNote)), 0.f, 1.f);
         }
         return out;
     }
@@ -432,6 +502,17 @@ public:
     void prepare(double sampleRate)
     {
         rate = sampleRate;
+        constexpr double crownOffset = 1. - .9438743126816935;
+        for (size_t h = 0; h < risingCrownShape.size(); ++h)
+            risingCrownShape[h] = std::sin(3.141592653589793 * (h + 1) * crownOffset);
+        crownFilterStep = -std::expm1(-2. * 3.141592653589793 * 950. / rate);
+        crownMixStep = -std::expm1(-1. / (.0015 * rate));
+        contactRecovery = std::exp(-1. / (.0012 * rate));
+        constexpr double contactHz[] = {1650., 3100., 5200.};
+        constexpr double contactSeconds[] = {.0032, .0018, .0009};
+        for (size_t i = 0; i < fretContactStep.size(); ++i)
+            fretContactStep[i] = std::polar(std::exp(-1. / (contactSeconds[i] * rate)),
+                                          2. * 3.141592653589793 * contactHz[i] / rate);
         for (int s = 0; s < 6; ++s)
             for (int fret = 0; fret <= 24; ++fret)
             {
@@ -617,13 +698,13 @@ public:
             if (strumEnabled && !midiGuitar) startStrum(note == strumUpNote, velocity, strumRange);
             return -1;
         }
-        if (strumEnabled && !midiGuitar && note >= 36)
+        if (strumEnabled && !midiGuitar && note >= 36 && legatoForKey(note) < 0)
         {
             if (channel >= 1 && channel <= 7)
                 chord[channel - 1][note] = velocity;
             return -1;
         }
-        if (midiGuitar && channel > 6 && note > 35) return -1;
+        if (midiGuitar && channel > 6 && note > 35 && legatoForKey(note) < 0) return -1;
         const int legacyString = channel >= 2 && channel <= 7 ? channel - 2 : -1;
         const int target = midiGuitar ? midiGuitarString(channel, lowStringFirst) : lockedString >= 0 ? lockedString : legacyString;
         if (note == 19 || note == 20)
@@ -653,25 +734,19 @@ public:
             selected = techniques[note - 26];
             return -1;
         }
-        if (note == 23)
+        if (const int mode = legatoForKey(note); mode >= 0)
         {
-            legato = LegatoMode::off;
-            slideMs = 0.f;
-            return -1;
-        }
-        if (note == 24 || note == 25)
-        {
-            legato = note == 24 ? LegatoMode::hammerPull : LegatoMode::slide;
-            slideMs = note == 24 ? 0.f : 320.f - 280.f * velocity;
+            setLegatoMode(mode, 320.f - 280.f * velocity);
             return -1;
         }
         auto& previous = lastMelody[channel - 1];
-        const bool autoMelody = melodyFirst && target < 0 && !strumEnabled;
+        const bool slidePhrase = legato == LegatoMode::slide;
+        const bool autoMelody = (melodyFirst || slidePhrase) && target < 0 && !strumEnabled;
         int preferred = -1;
         if (autoMelody && legato != LegatoMode::off && previous.string >= 0 && previous.sample != sampleClock)
         {
             const auto& voice = voices[previous.string];
-            if (voice.channel == channel && voice.held && std::abs(note - voice.note) <= 4)
+            if (voice.channel == channel && voice.held && std::abs(note - voice.note) <= (slidePhrase ? 12 : 4))
                 preferred = previous.string;
         }
         int best = -1, cost = 10000;
@@ -693,7 +768,7 @@ public:
         const int baseOpen = openMidi[static_cast<size_t>(best)];
         const bool dedicated = target >= 0 || autoMelody;
         const bool continuing = (target >= 0 || best == preferred) && v.channel == channel && v.held && v.note >= 0;
-        previous = {autoMelody ? best : -1, sampleClock};
+        previous = {best, sampleClock};
         v.dedicated = dedicated;
         if (!continuing) v.pressed.fill(0);
         if (dedicated) v.pressed[note - baseOpen] = velocity;
@@ -715,6 +790,9 @@ private:
     {
         auto& v = voices[string];
         v.slideLength = 0;
+        v.crownTarget = v.crownMix = v.crownLow = 0;
+        v.fretContact = {};
+        v.contactDip = 0;
         v.slideFromNote = -1;
         v.contactSamples = 0;
         v.retriggerTail = v.note >= 0 ? v.lastSignal : 0;
@@ -761,6 +839,7 @@ private:
         {
             const auto& fit = teleModes[string][fret][h];
             auto& mode = v.modes[h];
+            mode.slideColour = 1;
             mode.frequency = fundamental * (h + 1) * (1 + fit.stretch);
             mode.decay = fretDecay(fit.decay, string, playedFret);
             mode.neckDelta = neckWeights[string][playedFret][h];
@@ -814,18 +893,74 @@ public:
                 ++v.slideAge;
                 if (v.slideAge % 16 == 0 || v.slideAge == v.slideLength)
                 {
+                    const double previousFinger = v.fingerNote;
                     double t = static_cast<double>(v.slideAge) / v.slideLength;
+                    // Over one fret, keep the starting crown until late in the gesture.
+                    // Blend the delay away for interrupted or longer movements.
+                    const double delay = .60 * std::clamp(2. - std::abs(v.note - v.fingerStart), 0., 1.);
+                    t = std::max(0., (t - delay) / (1. - delay));
                     t = t * t * (3 - 2 * t);
-                    // Interpolate vibrating length as the finger moves along the string.
+                    // The finger travels continuously; each fret holds the string until the
+                    // next crown takes over. Round the transfer over part of a fret.
+                    // Apply hand speed in physical distance along the neck.
+                    v.fingerNote = v.fingerStart - 12. * std::log2(1. + t * (v.endLengthRatio - 1.));
+                    // Short shifts on the dry Tele spend most of the gesture on the
+                    // intermediate crowns. Leave a longer final dwell before arrival.
+                    const double distance = std::abs(v.note - v.fingerStart);
+                    const double shortShift = std::clamp(distance - 1., 0., 1.)
+                                            * std::clamp((6. - distance) / 2., 0., 1.);
+                    if (shortShift > 0.)
+                    {
+                        const double phase = double(v.slideAge) / v.slideLength;
+                        const double travel = phase < .20 ? .5 * phase / .20
+                            : phase < .86 ? .5 + (distance - 1.) * (phase - .20) / .66
+                                          : distance - .5 + .5 * (phase - .86) / .14;
+                        const double position = v.fingerStart + std::copysign(travel, v.note - v.fingerStart);
+                        v.fingerNote += shortShift * (position - v.fingerNote);
+                    }
+                    const double lower = std::floor(v.fingerNote);
+                    // A fixed contact footprint occupies more of the narrower upper frets.
                     const int s = static_cast<int>(&v - voices.data());
-                    const double fret = std::clamp(v.slideFromNote + t * (v.note - v.slideFromNote) - openMidi[s], 0., 24.);
+                    const double fretNumber = lower - openMidi[s];
+                    const double crowns = std::floor(previousFinger + .5) - std::floor(v.fingerNote + .5);
+                    if (crowns != 0.)
+                    {
+                        const int elapsed = v.slideAge % 16 ? v.slideAge % 16 : 16;
+                        const double speed = std::abs(v.fingerNote - previousFinger) * rate / elapsed;
+                        if (v.note < v.fingerStart && crowns > 0.)
+                            exciteFretContact(v, s, crowns, speed);
+                        else if (v.note > v.fingerStart && crowns < 0.)
+                            catchRisingCrown(v, speed);
+                    }
+                    const double halfWidth = std::clamp(.044 * std::exp2(fretNumber / 12.), .045, .13);
+                    double transfer = std::clamp(.5 + (v.fingerNote - lower - .5) / (2. * halfWidth), 0., 1.);
+                    transfer *= transfer * (3 - 2 * transfer);
+                    // The moving contact briefly softens the upper partials between crowns.
+                    // Wound strings have a more pronounced change than plain strings.
+                    v.crownTarget = (s < 3 ? .62 : .46) * 4. * transfer * (1. - transfer);
+                    // Integrate contact loss over the audible fret transfer. Using distance
+                    // keeps the total loss independent of slide duration and sample rate.
+                    const double crossedFrets = std::abs(lower + transfer - v.soundingNote);
+                    const double contactLoss = crossedFrets * (s < 3 ? .055 : .04);
+                    v.soundingNote = lower + transfer;
+                    const double pitchRatio = std::exp2((v.soundingNote - v.soundingStart) / 12.);
+                    const double fullRatio = std::exp2((v.note - v.soundingStart) / 12.);
+                    const double crossing = 4. * t * (1. - t);
+                    const double fret = std::clamp(v.soundingNote - openMidi[s], 0., 24.);
                     const int lo = static_cast<int>(fret), hi = std::min(24, lo + 1);
                     for (size_t h = 0; h < v.modes.size(); ++h)
                     {
                         auto& mode = v.modes[h];
+                        // Upper partials lose more energy when the contact changes hands.
+                        const double partialWeight = .12 + double(h) / (h + 5.);
+                        const double contactTravel = std::min(1., std::abs(v.soundingNote - v.soundingStart));
+                        const double colourProgress = h == 2 ? contactTravel : t;
+                        const double colour = (mode.colourStart + colourProgress * (mode.colourTarget - mode.colourStart))
+                            * (1. + crossing * mode.crossingLift);
+                        mode.wave *= std::exp(-contactLoss * partialWeight) * (colour / mode.slideColour);
+                        mode.slideColour = colour;
                         mode.neckDelta = neckWeights[s][lo][h] + (fret - lo) * (neckWeights[s][hi][h] - neckWeights[s][lo][h]);
-                        mode.frequency = mode.slideStart * mode.slideTarget
-                            / ((1 - t) * mode.slideTarget + t * mode.slideStart);
+                        mode.frequency = pitchRatio * (mode.slideStart + t * (mode.slideTarget / fullRatio - mode.slideStart));
                     }
                     tune(v);
                     if (v.slideAge == v.slideLength) v.slideLength = 0;
@@ -873,6 +1008,18 @@ public:
                     v.gainStep = (v.gains[v.segment] - v.sustainGain) / (v.boundary - v.age);
                 }
                 else v.gainStep = 0;
+            }
+            // Track the ringing string continuously so the filter is warm on slide entry.
+            v.crownLow += crownFilterStep * (signal - v.crownLow);
+            v.crownMix += crownMixStep * ((v.slideLength ? v.crownTarget : 0.) - v.crownMix);
+            if (v.crownMix < 1.e-10) v.crownMix = 0;
+            signal += v.crownMix * (v.crownLow - signal);
+            signal *= 1. - v.contactDip;
+            v.contactDip *= contactRecovery;
+            for (size_t i = 0; i < v.fretContact.size(); ++i)
+            {
+                signal += v.fretContact[i].imag();
+                v.fretContact[i] *= fretContactStep[i];
             }
             v.lastSignal = signal * v.onsetGain * v.envelope * v.sustainGain + v.retriggerTail;
             if (v.contactSamples > 0)
