@@ -875,15 +875,16 @@ function(_juce_add_resources_rc source_target dest_target)
         get_target_property(generated_icon ${source_target} JUCE_ICON_FILE)
         set(dependency)
 
+        set(resource_dependencies "${input_info_file}")
         if(generated_icon)
-            set(dependency DEPENDS "${generated_icon}")
+            list(APPEND resource_dependencies "${generated_icon}")
         endif()
 
         set(resource_rc_file "${juce_library_code}/${source_target}_resources.rc")
 
         add_custom_command(OUTPUT "${resource_rc_file}"
             COMMAND juce::juceaide rcfile "${input_info_file}" "${resource_rc_file}"
-            ${dependency}
+            DEPENDS ${resource_dependencies}
             VERBATIM)
 
         add_library(${source_target}_rc_lib OBJECT ${resource_rc_file})

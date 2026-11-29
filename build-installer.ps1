@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 param(
     [string]$BuildDirectory = "$PSScriptRoot/build",
+    [string]$SourceDirectory = "$PSScriptRoot",
     [string]$OutputDirectory = "$PSScriptRoot/dist",
     [string]$InnoCompiler
 )
@@ -25,8 +26,8 @@ if (!$InnoCompiler -or !(Test-Path -LiteralPath $InnoCompiler -PathType Leaf)) {
 }
 
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
-$source = $PSScriptRoot
-$artifacts = Join-Path $build 'TelecasterFACGCE_artefacts/Release'
+$source = (Resolve-Path -LiteralPath $SourceDirectory).Path
+$artifacts = Join-Path $build 'Facet_artefacts/Release'
 $bundle = 'SONFORM Facet.vst3'
 $manifestFile = Join-Path $artifacts "VST3/$bundle/Contents/Resources/moduleinfo.json"
 $standaloneFile = Join-Path $artifacts 'Standalone/SONFORM Facet.exe'
@@ -68,8 +69,20 @@ try {
     Copy-Item -LiteralPath $standaloneFile, (Join-Path $source 'LICENSE.md') -Destination $stage
 
     $archive = Join-Path $stage 'Source.zip'
-    & git -C $source archive --format=zip "--output=$archive" $sourceTree
+    & git -C $source archive --format=zip "--output=$archive" "refs/tags/$sourceTag"
     if ($LASTEXITCODE) { throw 'Could not archive the corresponding source.' }
+    $zip = [IO.Compression.ZipFile]::Open($archive, [IO.Compression.ZipArchiveMode]::Update)
+    try {
+        if (!$zip.GetEntry('installer/SONFORM-Facet.iss')) {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $recipe, 'installer/SONFORM-Facet.iss')
+        }
+        if (!$zip.GetEntry('build-installer.ps1')) {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $PSCommandPath, 'build-installer.ps1')
+        }
+    } finally {
+        $zip.Dispose()
+    }
+
     & $InnoCompiler "/DReleaseVersion=$version" "/DPayload=$stage" "/DSetupOutput=$stage" $recipe | Out-Host
     if ($LASTEXITCODE) { throw 'Inno Setup compilation failed.' }
 

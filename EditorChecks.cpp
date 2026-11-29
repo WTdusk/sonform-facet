@@ -1,5 +1,5 @@
 #include <juce_audio_utils/juce_audio_utils.h>
-#include "GuitarEditor.h"
+#include "FacetEditor.h"
 #include "FacetMpe.h"
 #include <iostream>
 #include <chrono>
@@ -22,9 +22,92 @@ static T* findControl(juce::Component& parent, const juce::String& name)
     return nullptr;
 }
 
+static bool checkKeyswitchSettings(juce::AudioProcessor& processor, juce::Component& setup)
+{
+    const auto fail = [](int line) { std::cerr << "Keyswitch check failed at line " << line << "\n"; return false; };
+    auto* reset = findControl<juce::TextButton>(setup, "Reset Keyswitches");
+    auto* table = reset ? dynamic_cast<guitar_ui::KeyswitchSettings*>(reset->getParentComponent()) : nullptr;
+    auto* viewport = table ? table->findParentComponentOfClass<juce::Viewport>() : nullptr;
+    if (!table || !viewport || table->getHeight() <= viewport->getHeight()) return fail(__LINE__);
+    auto findNote = [&](int action)
+    {
+        return dynamic_cast<juce::ComboBox*>(table->findChildWithID("keyswitchNote_" + juce::String(action)));
+    };
+    for (size_t i = 0; i < FacetKeyswitchMap::actions.size(); ++i)
+    {
+        const int action = FacetKeyswitchMap::actions[i];
+        const int assigned = FacetKeyswitchMap::defaults[i];
+        const auto* note = findNote(action);
+        if (!note || note->getBounds().isEmpty() || !table->getLocalBounds().contains(note->getBounds())
+            || note->getText() != (assigned < 0 ? juce::String("Unassigned") : guitar_ui::keyswitchNoteName(assigned))
+            || note->getNumItems() != 68 || note->getItemText(0) != "Unassigned")
+            return fail(__LINE__);
+        for (int item = 1; item < note->getNumItems(); ++item)
+        {
+            const int midi = note->getItemId(item) - 1;
+            if (!FacetKeyswitchMap::isAssignable(midi) || note->getItemText(item) != guitar_ui::keyswitchNoteName(midi))
+                return fail(__LINE__);
+        }
+    }
+
+    auto* lockFirst = findNote(35);
+    auto* lockSecond = findNote(34);
+    const auto* tuning = findControl<juce::TextButton>(setup, "FACGCE")
+        ->findParentComponentOfClass<guitar_ui::TuningAndCcSubpage>();
+    if (!tuning || tuning->getBottom() >= table->getY()
+        || lockFirst->getBottom() >= findNote(strumDownNote)->getY()) return fail(__LINE__);
+    const auto oldScroll = viewport->getViewPosition();
+    const auto lastRow = findNote(FacetKeyswitchMap::strumUpHigh)->getBoundsInParent().translated(table->getX(), table->getY());
+    viewport->setViewPosition(0, lastRow.getBottom() - viewport->getMaximumVisibleHeight() + 10);
+    if (!viewport->getViewArea().contains(lastRow)) return fail(__LINE__);
+    viewport->setViewPosition(oldScroll);
+
+    auto assign = [lockFirst](int midi)
+    {
+        lockFirst->setSelectedId(midi + 1, juce::dontSendNotification);
+        lockFirst->onChange();
+    };
+    assign(34);
+    if (lockSecond->getText() != "B1" || lockFirst->getText() != "A#1") return fail(__LINE__);
+    lockFirst->setSelectedItemIndex(0, juce::dontSendNotification);
+    lockFirst->onChange();
+    if (lockFirst->getText() != "Unassigned") return fail(__LINE__);
+    reset->onClick();
+    assign(97);
+    if (lockFirst->getText() != "C#7") return fail(__LINE__);
+
+    juce::MemoryBlock saved;
+    processor.getStateInformation(saved);
+    auto render = [&](int key, bool restore)
+    {
+        std::unique_ptr<juce::AudioProcessor> plugin(createPluginFilter());
+        if (restore) plugin->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+        plugin->prepareToPlay(48000, 512);
+        juce::AudioBuffer<float> audio(2, 512);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, key, .8f), 0);
+        midi.addEvent(juce::MidiMessage::noteOn(1, 41, .8f), 16);
+        plugin->processBlock(audio, midi);
+        return audio.getMagnitude(0, 512);
+    };
+    const bool routingWorks = render(97, true) == 0.f && render(35, true) > 0.f
+                           && render(35, false) == 0.f && render(97, false) > 0.f;
+    reset->onClick();
+    if (!routingWorks || lockFirst->getText() != "B1" || lockSecond->getText() != "A#1") return fail(__LINE__);
+
+    FacetKeyswitchMap legacy;
+    legacy.restore("0,1,2,3,4,5,6,7,8,9,10,11,12,13,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35");
+    FacetKeyswitchMap roundTrip;
+    roundTrip.restore(legacy.serialise());
+    return FacetKeyswitchMap::actionFor(roundTrip.snapshot(), 12, false) == holdHammerKey
+        && FacetKeyswitchMap::actionFor(roundTrip.snapshot(), 12, true) == FacetKeyswitchMap::strumDownHigh
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 21, false) == -1
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 21, true) == strumDownNote;
+}
+
 static bool checkMpeRouting()
 {
-    Telecaster guitar;
+    FacetEngine guitar;
     guitar.prepare(48000);
     FacetMpe mpe;
     mpe.reset(48);
@@ -142,8 +225,9 @@ static bool checkMpeProcessor(juce::AudioProcessor& processor, juce::TextButton&
 static bool checkMpePerString(juce::AudioProcessor& processor, juce::TextButton& mpeMode,
                               guitar_ui::SettingsSubpage& settings)
 {
-    auto* fixed = findControl<juce::TextButton>(settings, "MPE Per String");
-    auto* order = findControl<juce::TextButton>(settings, "Ch 1 = low string");
+    auto& midiSetup = *mpeMode.getParentComponent();
+    auto* fixed = findControl<juce::TextButton>(midiSetup, "MPE Per String");
+    auto* order = findControl<juce::TextButton>(midiSetup, "Ch 1 = low string");
     if (!fixed || !order || fixed->isVisible() || fixed->getToggleState()) return false;
 
     auto plays = [&](int channel, int note)
@@ -220,7 +304,7 @@ static bool checkMpePerString(juce::AudioProcessor& processor, juce::TextButton&
 static bool checkCapo(juce::AudioProcessor& processor, juce::AudioProcessorEditor& editor)
 {
     auto* capoBtn = findControl<juce::TextButton>(editor, "Capo: OFF");
-    if (!capoBtn || capoBtn->getParentComponent() != &editor || !capoBtn->isVisible()
+    if (!capoBtn || capoBtn->findParentComponentOfClass<juce::Viewport>() || !capoBtn->isVisible()
         || capoBtn->getBounds().isEmpty() || capoBtn->getToggleState())
         return false;
 
@@ -327,17 +411,51 @@ int main(int argc, char** argv)
     processor->prepareToPlay(48000, 64);
     std::unique_ptr<juce::AudioProcessorEditor> editor(processor->createEditorAndMakeActive());
     if (processor->getName() != "SONFORM: Facet") return 1;
-    if (argc == 3 && juce::String(argv[1]) == "--preview")
+    if (argc == 3 && juce::String(argv[1]).startsWith("--preview"))
     {
-        auto image = editor->createComponentSnapshot(editor->getLocalBounds(), true, 2.f);
+        auto& ui = static_cast<guitar_ui::FacetEditor&>(*editor);
+        if (juce::String(argv[1]) == "--preview-settings") ui.selectPage(1);
+        if (juce::String(argv[1]) == "--preview-technique")
+            if (auto* gear = dynamic_cast<juce::TextButton*>(editor->findChildWithID("playerControlsButton")))
+                gear->onClick();
+        auto* preview = static_cast<juce::Component*>(editor.get());
+        if (juce::String(argv[1]) == "--preview-keyswitches")
+        {
+            ui.selectPage(1);
+            auto* reset = findControl<juce::TextButton>(*editor, "Reset Keyswitches");
+            if (!reset) return 1;
+            preview = reset->getParentComponent();
+        }
+        auto image = preview->createComponentSnapshot(preview->getLocalBounds(), true, 2.f);
         juce::FileOutputStream output(juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]));
         if (!output.openedOk() || !output.setPosition(0) || output.truncate().failed()) return 1;
         return juce::PNGImageFormat().writeImageToStream(image, output) ? 0 : 1;
     }
+    guitar_ui::BrightGuitarKeyboard* keyboard = nullptr;
+    for (auto* child : editor->getChildren())
+        if (auto* candidate = dynamic_cast<guitar_ui::BrightGuitarKeyboard*>(child)) keyboard = candidate;
+    if (!keyboard || keyboard->getRangeStart() != 12 || keyboard->getRangeEnd() != 100
+        || keyboard->getRectangleForKey(holdHammerKey).getCentreX() >= keyboard->getRectangleForKey(holdSlideKey).getCentreX()
+        || keyboard->getRectangleForKey(holdSlideKey).getCentreX() >= keyboard->getRectangleForKey(23).getCentreX()
+        || !guitar_ui::keyswitchFullName(holdHammerKey).contains("(Hold)")
+        || !guitar_ui::keyswitchFullName(holdSlideKey).contains("(Hold)")
+        || !guitar_ui::keyswitchFullName(FacetKeyswitchMap::strumUpHigh).contains("Upstroke")
+        || guitar_ui::keyswitchFullName(30) != "Lock string 6" || guitar_ui::keyswitchFullName(35) != "Lock string 1")
+    {
+        std::cerr << "Keyboard hold and string switch layout failed\n";
+        return 1;
+    }
+    auto* keyboardRight = findControl<juce::TextButton>(*editor, ">");
+    auto* keyboardFit = findControl<juce::TextButton>(*editor, "Fit");
+    if (!keyboardRight || !keyboardFit) return 1;
+    keyboardRight->onClick();
+    if (keyboard->getRangeStart() != 24 || keyboard->getRangeEnd() != 112) return 1;
+    keyboardFit->onClick();
+    if (keyboard->getRangeStart() != 12 || keyboard->getRangeEnd() != 100) return 1;
     auto* mode = findControl<juce::TextButton>(*editor, "MIDI Guitar: OFF");
     auto* mpeMode = findControl<juce::TextButton>(*editor, "MPE: OFF");
     auto* menu = findControl<juce::ComboBox>(*editor, "Auto string");
-    if (!mode || mode->getParentComponent() != editor.get() || !mode->isVisible()
+    if (!mode || !mode->isVisible()
         || mode->getBounds().isEmpty() || !menu) return 1;
     if (!mpeMode || !mpeMode->isVisible() || mpeMode->getBounds().isEmpty()
         || !checkMpeRouting() || !checkMpeProcessor(*processor, *mpeMode))
@@ -347,6 +465,53 @@ int main(int argc, char** argv)
     }
     auto* settings = menu->findParentComponentOfClass<guitar_ui::SettingsSubpage>();
     if (!settings) return 1;
+    auto* panic = findControl<juce::TextButton>(*editor, "PANIC");
+    auto* playerView = panic ? panic->getParentComponent() : nullptr;
+    auto* gear = dynamic_cast<juce::TextButton*>(editor->findChildWithID("playerControlsButton"));
+    auto* back = findControl<juce::TextButton>(*editor, "Back to Player");
+    auto* setupView = mode->findParentComponentOfClass<juce::Viewport>();
+    auto* facgce = findControl<juce::TextButton>(*editor, "FACGCE");
+    auto* standard = findControl<juce::TextButton>(*editor, "Standard");
+    if (!playerView || !setupView || panic->findParentComponentOfClass<juce::Viewport>() || !playerView->isVisible()
+        || settings->isVisible() || setupView->isVisible() || !gear || !gear->isVisible() || !back || back->isVisible()
+        || !facgce || !standard || facgce->findParentComponentOfClass<juce::Viewport>() != setupView
+        || findControl<juce::TextButton>(*editor, "Default")) return 1;
+    gear->onClick();
+    if (playerView->isVisible() || !settings->isVisible() || !back->isVisible() || !keyboard->isVisible()
+        || !gear->getToggleState() || settings->findParentComponentOfClass<juce::Viewport>()) return 1;
+    back->onClick();
+    if (!playerView->isVisible() || settings->isVisible() || back->isVisible() || gear->getToggleState()) return 1;
+    gear->onClick();
+    gear->onClick();
+    if (!playerView->isVisible() || settings->isVisible()) return 1;
+    auto& ui = static_cast<guitar_ui::FacetEditor&>(*editor);
+    ui.selectPage(1);
+    setupView->setViewPosition(0, 60);
+    if (setupView->getViewPositionY() != 60 || !setupView->isVisible() || playerView->isVisible()
+        || gear->isVisible() || settings->isVisible()) return 1;
+    if (!checkKeyswitchSettings(*processor, *setupView->getViewedComponent()))
+    {
+        std::cerr << "Keyswitch note names, range, swap, reset or MIDI state recall failed\n";
+        return 1;
+    }
+    auto checkTuning = [&](const std::array<float, 6>& expected)
+    {
+        int checked = 0;
+        for (auto* param : processor->getParameters())
+            if (auto* id = dynamic_cast<juce::RangedAudioParameter*>(param); id && id->paramID.startsWith("tune"))
+            {
+                const auto s = static_cast<size_t>(id->paramID.substring(4).getIntValue());
+                if (s >= expected.size() || std::abs(id->convertFrom0to1(id->getValue()) - expected[s]) > .001f) return false;
+                ++checked;
+            }
+        return checked == 6;
+    };
+    standard->onClick();
+    if (!checkTuning({-1, 0, 2, 0, -1, 0})) return 1;
+    facgce->onClick();
+    if (!checkTuning({0, 0, 0, 0, 0, 0})) return 1;
+    ui.selectPage(0);
+    if (!playerView->isVisible() || setupView->isVisible() || settings->isVisible() || !gear->isVisible()) return 1;
     if (!checkMpePerString(*processor, *mpeMode, *settings))
     {
         std::cerr << "MPE fixed-string routing, editor or state failed\n";
@@ -372,6 +537,11 @@ int main(int argc, char** argv)
     strum->setToggleState(false, juce::sendNotificationSync);
     settings->syncState(FretboardSnapshot{}, 0, 0);
     if (range->isEnabled()) return 1;
+
+    auto* autoStringKey = dynamic_cast<juce::ComboBox*>(findControl<juce::TextButton>(*editor, "Reset Keyswitches")
+        ->getParentComponent()->findChildWithID("keyswitchNote_29"));
+    if (!autoStringKey) return 1;
+    if (autoStringKey->getText() != "F1") return 1;
 
     // Deliver a stale timer frame between the actual menu edit and its asynchronous callback.
     menu->setSelectedId(7, juce::sendNotificationAsync);

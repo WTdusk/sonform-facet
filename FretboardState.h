@@ -3,6 +3,23 @@
 #include <atomic>
 #include <cstdint>
 
+// Entries are indexed by the engine's LegatoMode (also used in UI telemetry).
+inline constexpr std::array<int, 3> legatoKeys{23, 24, 25};
+inline constexpr int holdHammerKey = 12, holdSlideKey = 13;
+inline constexpr bool isHoldLegatoKey(int note) noexcept
+{
+    return note == holdHammerKey || note == holdSlideKey;
+}
+inline constexpr std::array<const char*, 3> legatoNames{"Off", "Hammer / Pull", "Legato slide"};
+inline int legatoForKey(int note) noexcept
+{
+    for (int i = 0; i < static_cast<int>(legatoKeys.size()); ++i)
+        if (note == legatoKeys[i]) return i;
+    // Older sessions select the same slide mode with their original keyswitch.
+    if ((note >= 14 && note <= 18) || note == 120) return 2;
+    return -1;
+}
+
 inline constexpr int strumDownNote = 21;
 inline constexpr int strumUpNote = 22;
 
@@ -30,6 +47,8 @@ struct FretboardSnapshot
     int selectedString = -1;
     int articulation = 0; // 0: hostControl, 1: sustain, 2: palmMute, 3: tapping
     int legatoMode = 1;   // 0: off, 1: hammerPull, 2: slide
+    int baseLegatoMode = 1;
+    int heldLegatoKey = -1;
     int handPosition = 0; // 0..20 (0 = open position)
     int capoFret = 0;     // 0 = off, 1..12 = physical capo fret
     float slideMs = 0.f;
@@ -59,6 +78,8 @@ struct AtomicFretboardState
     std::atomic<int> selectedString{-1};
     std::atomic<int> articulation{0};
     std::atomic<int> legatoMode{1};
+    std::atomic<int> baseLegatoMode{1};
+    std::atomic<int> heldLegatoKey{-1};
     std::atomic<int> handPosition{0};
     std::atomic<int> capoFret{0};
     std::atomic<float> slideMs{0.f};
@@ -99,6 +120,8 @@ struct AtomicFretboardState
         snap.selectedString = selectedString.load(std::memory_order_relaxed);
         snap.articulation = articulation.load(std::memory_order_relaxed);
         snap.legatoMode = legatoMode.load(std::memory_order_relaxed);
+        snap.baseLegatoMode = baseLegatoMode.load(std::memory_order_relaxed);
+        snap.heldLegatoKey = heldLegatoKey.load(std::memory_order_relaxed);
         snap.handPosition = handPosition.load(std::memory_order_relaxed);
         snap.capoFret = capoFret.load(std::memory_order_relaxed);
         snap.slideMs = slideMs.load(std::memory_order_relaxed);
