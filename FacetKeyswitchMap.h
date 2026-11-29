@@ -1,0 +1,126 @@
+#pragma once
+
+#include <juce_core/juce_core.h>
+#include <algorithm>
+#include <array>
+
+// The action IDs are the original MIDI notes expected by the FacetEngine engine.
+struct FacetKeyswitchMap
+{
+    static constexpr int unassigned = -1;
+    static constexpr int strumDownHigh = 36, strumUpHigh = 37;
+    using Notes = std::array<int, 33>;
+    static constexpr Notes actions{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+                                   19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+                                   strumDownHigh, strumUpHigh};
+    static constexpr Notes defaults{ -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 12, 13,
+                                    -1, -1, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+                                    -1, -1 };
+
+    static constexpr bool isAssignable(int note) noexcept
+    {
+        return (note >= 0 && note < 36) || (note > 96 && note < 128);
+    }
+
+    static constexpr bool isStrumAction(int action) noexcept
+    {
+        return (action >= 0 && action < 12) || action == 21 || action == 22
+            || action == strumDownHigh || action == strumUpHigh;
+    }
+
+    static int actionFor(const Notes& notes, int note, bool strumming) noexcept
+    {
+        if (!isAssignable(note)) return -1;
+        for (size_t i = 0; i < notes.size(); ++i)
+        {
+            const int action = actions[i];
+            if (notes[i] == note && (!isStrumAction(action) || strumming)
+                && (!(action == 12 || action == 13) || !strumming))
+                return action;
+        }
+        return -1;
+    }
+
+    Notes snapshot() const
+    {
+        const juce::SpinLock::ScopedLockType lock(mutex);
+        return notes;
+    }
+
+    void updateAudioSnapshot(Notes& destination) const noexcept
+    {
+        const juce::SpinLock::ScopedTryLockType lock(mutex);
+        if (lock.isLocked()) destination = notes;
+    }
+
+    void assign(size_t index, int note)
+    {
+        if (index >= notes.size() || (note != unassigned && !isAssignable(note))) return;
+        const juce::SpinLock::ScopedLockType lock(mutex);
+        const int previous = notes[index];
+        if (note == previous) return;
+        notes[index] = unassigned;
+        if (note != unassigned)
+        {
+            // An older map can share a note between a hold and a strum action.
+            // Keep that other binding when editing one half of the pair.
+            const int replacement = std::find(notes.begin(), notes.end(), previous) == notes.end()
+                ? previous : unassigned;
+            for (auto& assigned : notes)
+                if (assigned == note) assigned = replacement;
+        }
+        notes[index] = note;
+    }
+
+    void reset() { replace(defaults); }
+
+    void restore(const juce::String& text)
+    {
+        auto restored = defaults;
+        if (text.isEmpty()) return reset();
+        const auto tokens = juce::StringArray::fromTokens(text, ",", "");
+        constexpr int legacyCount = 31;
+        const bool legacy = tokens.size() == legacyCount;
+        if (!legacy && tokens.size() != static_cast<int>(restored.size())) return reset();
+        std::array<int, 128> seen{};
+        seen.fill(-1);
+        for (int i = 0; i < tokens.size(); ++i)
+        {
+            const auto& token = tokens[i];
+            const int note = token.getIntValue();
+            if (token != juce::String(note) || (note != unassigned && !isAssignable(note))) return reset();
+            if (note != unassigned)
+            {
+                const int other = seen[note];
+                const bool sharedHoldAndStrum = (actions[i] == strumDownHigh && other == 12)
+                    || (actions[i] == strumUpHigh && other == 13);
+                if (other >= 0 && !sharedHoldAndStrum) return reset();
+                seen[note] = actions[i];
+            }
+            restored[static_cast<size_t>(i)] = note;
+        }
+        if (legacy)
+        {
+            restored[31] = restored[12];
+            restored[32] = restored[13];
+        }
+        replace(restored);
+    }
+
+    juce::String serialise() const
+    {
+        juce::StringArray tokens;
+        for (const auto note : snapshot()) tokens.add(juce::String(note));
+        return tokens.joinIntoString(",");
+    }
+
+private:
+    void replace(const Notes& replacement)
+    {
+        const juce::SpinLock::ScopedLockType lock(mutex);
+        notes = replacement;
+    }
+
+    mutable juce::SpinLock mutex;
+    Notes notes = defaults;
+};

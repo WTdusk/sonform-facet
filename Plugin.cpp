@@ -1,20 +1,12 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "FretboardState.h"
-#include "GuitarEditor.h"
-#if TELECASTER_FACGCE
+#include "FacetEditor.h"
 #include "FacetMpe.h"
-#else
-#include "Guitar.h"
-#endif
 
-class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater
+class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater
 {
-#if TELECASTER_FACGCE
-    Telecaster guitar;
-#else
-    Guitar guitar;
-#endif
+    FacetEngine guitar;
     static juce::AudioProcessorValueTreeState::ParameterLayout parameters()
     {
         juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -29,10 +21,6 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
                 juce::ParameterID(id, 1), label, lo, hi, initial));
         };
 
-#if !TELECASTER_FACGCE
-        addF("pick", "Pick distance / scale", .03f, .24f, .15f);
-        addF("pickup", "Bridge to neck", 0, 1, 0.f);
-#else
         addF("pickup", "Pickup selector", 0, 1, 0.f);
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("midiGuitar", 1), "MIDI Guitar", false));
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("lowFirst", 1), "MIDI Guitar Low String First", false));
@@ -40,7 +28,6 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
         addF("slideTime", "Slide duration ms", 40.f, 320.f, 140.f);
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("strum", 1), "Strum Mode", false));
         addF("strumTime", "Strum duration ms", 10.f, 90.f, 32.f);
-#endif
         addF("mute", "Palm mute", 0, 1, 0.f);
         addF("volume", "Guitar volume", 0, 1, .85f);
         addF("tone", "Guitar tone", 0, 1, 1.f);
@@ -60,7 +47,6 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
         addI("ccMute", "CC Palm Mute", 0, 119, 1);
         addI("ccVolume", "CC Volume", 0, 119, 7);
         addI("ccTone", "CC Tone", 0, 119, 74);
-#if TELECASTER_FACGCE
         layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("stringIntent", 1),
             "Auto string intent", juce::StringArray{"Let ring", "Melody first"}, 0));
         layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("strumRange", 1), "Strum strings",
@@ -69,7 +55,6 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("mpe", 1), "MPE", false));
         addI("mpeBendRange", "MPE Member Bend Range (semitones)", 1, 96, 48);
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("mpeByString", 1), "MPE Per String", false));
-#endif
         return layout;
     }
 
@@ -83,9 +68,6 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
     };
 
     juce::AudioProcessorValueTreeState state {*this, nullptr, "Guitar", parameters()};
-#if !TELECASTER_FACGCE
-    std::atomic<float>* pick = state.getRawParameterValue("pick");
-#else
     std::atomic<float>* midiGuitar = state.getRawParameterValue("midiGuitar");
     std::atomic<float>* lowFirst = state.getRawParameterValue("lowFirst");
     std::atomic<float>* bendRange = state.getRawParameterValue("bendRange");
@@ -96,13 +78,43 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
     bool guitarMode = false, lowStringFirst = false;
     bool mpeMode = false, mpeStringMode = false;
     FacetMpe mpe;
+    FacetKeyswitchMap keyswitchMap;
+    FacetKeyswitchMap::Notes audioKeyswitches = FacetKeyswitchMap::defaults;
+    // Remember note-on routing across remaps so the original hold receives its note-off.
+    std::array<std::array<uint8_t, 128>, 16> activeKeyswitches{};
+
+    bool handleKeyswitch(const juce::MidiMessage& msg)
+    {
+        const int channel = msg.getChannel();
+        auto& active = activeKeyswitches[channel - 1][msg.getNoteNumber()];
+        if (msg.isNoteOff())
+        {
+            if (active == 0) return false;
+            guitar.releaseLegatoHolds(channel, active - 1);
+            active = 0;
+            return true;
+        }
+
+        const int action = active == 0 ? FacetKeyswitchMap::actionFor(audioKeyswitches, msg.getNoteNumber(), guitar.isStrumming()) : active - 1;
+        if (action < 0) return false;
+        active = static_cast<uint8_t>(action + 1);
+        if (mpeMode && (channel != 1 || (!isHoldLegatoKey(action) && (action < 23 || action > 28))))
+            return true;
+        if (action >= 29 && action <= 35)
+            fretboardState.selectedString.store(action - 30, std::memory_order_relaxed);
+        const int engineAction = action == FacetKeyswitchMap::strumDownHigh ? holdHammerKey
+                               : action == FacetKeyswitchMap::strumUpHigh ? holdSlideKey : action;
+        if (FacetKeyswitchMap::isStrumAction(action) && !guitar.isStrumming()) return true;
+        if (mpeMode || isHoldLegatoKey(action)) guitar.on(channel, engineAction, msg.getFloatVelocity(), -1);
+        else guitar.inputNote(channel, engineAction, msg.getFloatVelocity(), guitarMode, lowStringFirst);
+        return true;
+    }
     juce::MidiBuffer screenMidi;
     std::atomic<float>* slideTime = state.getRawParameterValue("slideTime");
     float lastHostSlideMs = -1.f;
     std::atomic<float>* strumMode = state.getRawParameterValue("strum");
     std::atomic<float>* strumRange = state.getRawParameterValue("strumRange");
     std::atomic<float>* strumTime = state.getRawParameterValue("strumTime");
-#endif
     std::atomic<float>* pickup = state.getRawParameterValue("pickup");
     std::atomic<float>* mute = state.getRawParameterValue("mute");
     std::atomic<float>* volume = state.getRawParameterValue("volume");
@@ -137,11 +149,7 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
 
     static int defaultOpenMidi(int s) noexcept
     {
-#if TELECASTER_FACGCE
-        return Telecaster::open[s];
-#else
-        return strings[s].midi;
-#endif
+        return FacetEngine::open[s];
     }
 
     void handleAsyncUpdate() override
@@ -178,11 +186,7 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
             ? std::clamp(static_cast<int>(std::lround(capoFret->load(std::memory_order_relaxed))), 1, 12)
             : 0;
         guitar.setCapo(capo);
-#if TELECASTER_FACGCE
         guitar.setHandPosition(pos);
-#else
-        guitar.handPosition = pos;
-#endif
     }
 
     void drainUiEvents() noexcept
@@ -198,16 +202,12 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
                 {
                     if (ev.a < 0 || ev.a >= 6 || ev.b < guitar.currentCapo() || ev.b > 24) break;
                     const int note = guitar.stringOpenMidi(ev.a) + ev.b;
-#if TELECASTER_FACGCE
                     if (mpeMode)
-                        guitar.on(Telecaster::firstEditorChannel + ev.a, note, ev.vel, ev.a);
+                        guitar.on(FacetEngine::firstEditorChannel + ev.a, note, ev.vel, ev.a);
                     else if (guitar.isStrumming())
                         guitar.inputNote(ev.a + 2, note, ev.vel, false);
                     else
                         guitar.on(ev.a + 2, note, ev.vel);
-#else
-                    guitar.pluckString(ev.a, 16, note, ev.vel);
-#endif
                     fretboardState.lastString.store(ev.a, std::memory_order_relaxed);
                     fretboardState.lastFret.store(ev.b, std::memory_order_relaxed);
                     fretboardState.lastNote.store(note, std::memory_order_relaxed);
@@ -217,16 +217,11 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
                 {
                     if (ev.a < 0 || ev.a >= 6 || ev.b < guitar.currentCapo() || ev.b > 24) break;
                     const int note = guitar.stringOpenMidi(ev.a) + ev.b;
-#if TELECASTER_FACGCE
-                    guitar.off(mpeMode ? Telecaster::firstEditorChannel + ev.a : ev.a + 2, note, 0.f);
-#else
-                    guitar.off(16, note);
-#endif
+                    guitar.off(mpeMode ? FacetEngine::firstEditorChannel + ev.a : ev.a + 2, note, 0.f);
                     break;
                 }
                 case UiEvent::Kind::keyswitch:
                 {
-#if TELECASTER_FACGCE
                     if (legatoForKey(ev.a) >= 2)
                     {
                         const float ms = slideTime->load(std::memory_order_relaxed);
@@ -237,16 +232,14 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
                         guitar.inputNote(1, ev.a, ev.vel, guitarMode, lowStringFirst);
                         guitar.off(1, ev.a, 0.f);
                     }
-#endif
                     break;
                 }
                 case UiEvent::Kind::panic:
                 {
                     for (int ch = 1; ch <= inputChannelCount; ++ch)
                         guitar.silence(ch);
-#if TELECASTER_FACGCE
+                    activeKeyswitches = {};
                     if (mpeMode) mpe.panic(guitar);
-#endif
                     break;
                 }
             }
@@ -258,11 +251,7 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
     }
 
     static constexpr int inputChannelCount =
-#if TELECASTER_FACGCE
-        Telecaster::lastInputChannel;
-#else
-        16;
-#endif
+        FacetEngine::lastInputChannel;
 
     void publishPlayedNote(int string, int note) noexcept
     {
@@ -272,7 +261,6 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
         fretboardState.lastNote.store(note, std::memory_order_relaxed);
     }
 
-#if TELECASTER_FACGCE
     void clearMpeKeyboardNotes(int channel)
     {
         if (channel == 1)
@@ -281,7 +269,6 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
         else
             keyboardState.processNextMidiEvent(juce::MidiMessage::allNotesOff(channel));
     }
-#endif
 
     void publishFretboardTelemetry(float peak) noexcept
     {
@@ -290,17 +277,12 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
             fretboardState.storeString(s, guitar.stringView(s));
             fretboardState.openMidi[static_cast<size_t>(s)].store(guitar.stringOpenMidi(s), std::memory_order_relaxed);
         }
-#if TELECASTER_FACGCE
         fretboardState.articulation.store(guitar.activeArticulation(), std::memory_order_relaxed);
         fretboardState.legatoMode.store(guitar.activeLegatoMode(), std::memory_order_relaxed);
+        fretboardState.baseLegatoMode.store(guitar.baseLegatoMode(), std::memory_order_relaxed);
+        fretboardState.heldLegatoKey.store(guitar.activeHoldLegatoKey(), std::memory_order_relaxed);
         fretboardState.handPosition.store(guitar.currentHandPosition(), std::memory_order_relaxed);
         fretboardState.slideMs.store(guitar.activeSlideMs(), std::memory_order_relaxed);
-#else
-        fretboardState.articulation.store(0, std::memory_order_relaxed);
-        fretboardState.legatoMode.store(0, std::memory_order_relaxed);
-        fretboardState.handPosition.store(guitar.handPosition, std::memory_order_relaxed);
-        fretboardState.slideMs.store(0.f, std::memory_order_relaxed);
-#endif
         fretboardState.capoFret.store(guitar.currentCapo(), std::memory_order_relaxed);
         fretboardState.outputPeak.store(peak, std::memory_order_relaxed);
     }
@@ -308,28 +290,17 @@ class GuitarProcessor final : public juce::AudioProcessor, private juce::AsyncUp
     static guitar_ui::GuitarModelInfo modelInfo()
     {
         guitar_ui::GuitarModelInfo info;
-#if TELECASTER_FACGCE
         info.title = "SONFORM: Facet";
         info.subtitle = "MODAL BRIDGE ENGINE";
         info.tuningLabel = "F2 A2 C3 G3 C4 E4";
-        info.isTelecaster = true;
-        for (int s = 0; s < 6; ++s) info.openMidi[static_cast<size_t>(s)] = Telecaster::open[s];
-        info.lowMidi = Telecaster::open[0];
-        info.highMidi = Telecaster::open[5] + 24;
-#else
-        info.title = "STANDARD ELECTRIC GUITAR";
-        info.subtitle = "WAVEGUIDE DI ENGINE";
-        info.tuningLabel = "E2 A2 D3 G3 B3 E4";
-        info.isTelecaster = false;
-        for (int s = 0; s < 6; ++s) info.openMidi[static_cast<size_t>(s)] = strings[s].midi;
-        info.lowMidi = strings[0].midi;
-        info.highMidi = strings[5].midi + 24;
-#endif
+        for (int s = 0; s < 6; ++s) info.openMidi[static_cast<size_t>(s)] = FacetEngine::open[s];
+        info.lowMidi = FacetEngine::open[0];
+        info.highMidi = FacetEngine::open[5] + 24;
         return info;
     }
 
 public:
-    GuitarProcessor() : AudioProcessor(BusesProperties().withOutput("DI", juce::AudioChannelSet::stereo(), true))
+    FacetProcessor() : AudioProcessor(BusesProperties().withOutput("DI", juce::AudioChannelSet::stereo(), true))
     {
         for (int s = 0; s < 6; ++s)
         {
@@ -341,9 +312,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-#if TELECASTER_FACGCE
     bool supportsMPE() const override { return true; }
-#endif
     double getTailLengthSeconds() const override { return .25; }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -354,10 +323,8 @@ public:
     {
         sampleRateHz = std::max(8000.0, rate);
         guitar.prepare(sampleRateHz);
-#if TELECASTER_FACGCE
         screenMidi.ensureSize(2048);
         mpe.reset(static_cast<int>(mpeBendRange->load()));
-#endif
         syncTuningsAndHandPos();
         smoothVolume.reset(sampleRateHz, 0.015);
         smoothTone.reset(sampleRateHz, 0.02);
@@ -368,9 +335,8 @@ public:
     void reset() override
     {
         guitar.reset();
-#if TELECASTER_FACGCE
         mpe.panic(guitar);
-#endif
+        activeKeyswitches = {};
         keyboardState.reset();
         toneState = 0.0;
         lastTone = -1;
@@ -392,7 +358,7 @@ public:
         float volVal = volume->load();
         float tonVal = tone->load();
 
-#if TELECASTER_FACGCE
+        keyswitchMap.updateAudioSnapshot(audioKeyswitches);
         guitar.selectString(fretboardState.selectedString.load(std::memory_order_relaxed));
         const bool newMpe = mpeEnabled->load() >= 0.5f;
         const bool newMpeStringMode = newMpe && mpeByString->load() >= 0.5f;
@@ -408,6 +374,7 @@ public:
                 guitar.silence(ch);
                 guitar.pitchWheel(ch, 8192);
             }
+            activeKeyswitches = {};
             guitarMode = newMode;
             lowStringFirst = newLowFirst;
             if (newMpe || mpeMode)
@@ -426,25 +393,18 @@ public:
                         strumTime->load(), static_cast<int>(strumRange->load()));
         guitar.setMute(muteVal);
         const float hostSlideMs = slideTime->load(std::memory_order_relaxed);
-        if (hostSlideMs != lastHostSlideMs && guitar.activeLegatoMode() >= 2)
-            guitar.setLegatoMode(guitar.activeLegatoMode(), hostSlideMs);
+        if (hostSlideMs != lastHostSlideMs && guitar.baseLegatoMode() >= 2)
+            guitar.setLegatoMode(guitar.baseLegatoMode(), hostSlideMs);
         lastHostSlideMs = hostSlideMs;
-#else
-        guitar.pick = pick->load();
-        guitar.pickup = pickupVal;
-        guitar.mute = muteVal;
-#endif
         smoothVolume.setTargetValue(volVal);
         smoothTone.setTargetValue(tonVal);
         smoothPickup.setTargetValue(pickupVal);
 
         drainUiEvents();
-#if TELECASTER_FACGCE
         screenMidi.clear();
         if (mpeMode && audio.getNumSamples() > 0)
             keyboardState.processNextMidiBuffer(screenMidi, 0, audio.getNumSamples(), true);
         else
-#endif
             keyboardState.processNextMidiBuffer(midi, 0, audio.getNumSamples(), audio.getNumSamples() > 0);
 
         const int mapHand = static_cast<int>(std::lround(ccHandPos->load(std::memory_order_relaxed)));
@@ -459,11 +419,7 @@ public:
         {
             for (; cursor < end; ++cursor)
             {
-#if TELECASTER_FACGCE
                 const double x = guitar.tick(smoothPickup.getNextValue());
-#else
-                const double x = guitar.tick();
-#endif
                 const float vol = smoothVolume.getNextValue();
                 const float ton = smoothTone.getNextValue();
                 if (ton != lastTone)
@@ -482,7 +438,6 @@ public:
         };
 
         bool ccTriggered = false;
-#if TELECASTER_FACGCE
         auto screenEvent = screenMidi.begin();
         const auto screenEnd = screenMidi.end();
         auto playScreenUntil = [&](int end)
@@ -493,23 +448,25 @@ public:
                 render(event.samplePosition);
                 const auto msg = event.getMessage();
                 const int note = msg.getNoteNumber();
-                if (msg.isNoteOn() && (note >= 36 || legatoForKey(note) >= 0 || (note >= 23 && note <= 28)))
-                    publishPlayedNote(guitar.on(1, note, msg.getFloatVelocity(), -1), note);
+                const auto screenNote = msg.isNoteOn() ? juce::MidiMessage::noteOn(1, note, msg.getFloatVelocity())
+                                                       : juce::MidiMessage::noteOff(1, note, msg.getFloatVelocity());
+                if (handleKeyswitch(screenNote)) continue;
+                if (msg.isNoteOn() && note >= 36)
+                    publishPlayedNote(guitar.on(1, note, msg.getFloatVelocity(), -1, false), note);
                 else if (msg.isNoteOff())
-                    guitar.off(1, note, msg.getFloatVelocity());
+                    guitar.off(1, note, msg.getFloatVelocity(), false);
             }
         };
-#endif
         for (const auto meta : midi)
         {
-#if TELECASTER_FACGCE
             playScreenUntil(meta.samplePosition - 1);
-#endif
             render(juce::jlimit(0, audio.getNumSamples(), meta.samplePosition));
             if (meta.numBytes > 3) continue;
             const auto msg = meta.getMessage();
             const int ch = msg.getChannel();
-#if TELECASTER_FACGCE
+            if ((msg.isAllSoundOff() || msg.isAllNotesOff()) && ch >= 1)
+                activeKeyswitches[ch - 1].fill(0);
+            if ((msg.isNoteOn() || msg.isNoteOff()) && handleKeyswitch(msg)) continue;
             if (mpeMode)
             {
                 if (msg.isNoteOn() || msg.isNoteOff())
@@ -517,7 +474,7 @@ public:
                     const int note = msg.getNoteNumber();
                     if (msg.isNoteOff())
                         keyboardState.processNextMidiEvent(msg);
-                    if (mpe.isMember(ch) && (!mpeStringMode || ch <= 7) && note >= 36 && legatoForKey(note) < 0)
+                    if (mpe.isMember(ch) && (!mpeStringMode || ch <= 7) && note >= 36)
                     {
                         const int target = mpeStringMode ? midiGuitarString(ch - 1, lowStringFirst) : -1;
                         if (msg.isNoteOn())
@@ -530,16 +487,16 @@ public:
                         else
                             mpe.noteOff(guitar, msg);
                     }
-                    else if (ch == 1 && msg.isNoteOn() && (legatoForKey(note) >= 0 || (note >= 23 && note <= 28)))
-                        guitar.on(1, note, msg.getFloatVelocity(), -1);
                     continue;
                 }
                 const auto result = mpe.handleExpression(guitar, msg);
                 if (result == FacetMpe::MessageResult::notesCleared)
+                {
+                    if (ch == 1) guitar.releaseLegatoHolds(1);
                     clearMpeKeyboardNotes(ch);
+                }
                 if (result != FacetMpe::MessageResult::passThrough) continue;
             }
-#endif
             if (msg.isAllSoundOff()) guitar.silence(ch);
             else if (msg.isAllNotesOff()) guitar.off(ch, -1);
             else if (msg.isController())
@@ -553,21 +510,13 @@ public:
                 if (mapHand > 0 && cc == mapHand)
                 {
                     const int pos = std::clamp(static_cast<int>(std::lround(norm * 20.f)), 0, 20);
-#if TELECASTER_FACGCE
                     guitar.setHandPosition(pos);
-#else
-                    guitar.handPosition = pos;
-#endif
                     pendingHandPos.store(static_cast<float>(pos) / 20.f, std::memory_order_relaxed);
                     ccTriggered = true;
                 }
                 if (mapMute > 0 && cc == mapMute)
                 {
-#if TELECASTER_FACGCE
                     guitar.setMute(norm);
-#else
-                    guitar.mute = norm;
-#endif
                     pendingMute.store(norm, std::memory_order_relaxed);
                     ccTriggered = true;
                 }
@@ -586,29 +535,17 @@ public:
             }
             else if (msg.isNoteOn())
             {
-#if TELECASTER_FACGCE
-                if (msg.getNoteNumber() >= 29 && msg.getNoteNumber() <= 35)
-                    fretboardState.selectedString.store(msg.getNoteNumber() - 30, std::memory_order_relaxed);
-                const int s = guitar.inputNote(ch, msg.getNoteNumber(), msg.getFloatVelocity(), guitarMode, lowStringFirst);
-#else
-                const int s = guitar.on(ch, msg.getNoteNumber(), msg.getFloatVelocity());
-#endif
+                const int s = guitar.inputNote(ch, msg.getNoteNumber(), msg.getFloatVelocity(), guitarMode, lowStringFirst, false);
                 publishPlayedNote(s, msg.getNoteNumber());
             }
             else if (msg.isNoteOff())
             {
-#if TELECASTER_FACGCE
-                guitar.off(ch, msg.getNoteNumber(), msg.getFloatVelocity());
-#else
-                guitar.off(ch, msg.getNoteNumber());
-#endif
+                guitar.off(ch, msg.getNoteNumber(), msg.getFloatVelocity(), false);
             }
             else if (msg.isPitchWheel()) guitar.pitchWheel(ch, msg.getPitchWheelValue());
 
         }
-#if TELECASTER_FACGCE
         playScreenUntil(audio.getNumSamples());
-#endif
         render(audio.getNumSamples());
         if (ccTriggered) triggerAsyncUpdate();
         publishFretboardTelemetry(peak);
@@ -617,7 +554,7 @@ public:
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override
     {
-        return new guitar_ui::GuitarEditor(
+        return new guitar_ui::FacetEditor(
             *this, state, keyboardState, fretboardState, modelInfo(),
             [this](int s, int f, float vel) { pushUiEvent({UiEvent::Kind::fretPluck, s, f, vel}); },
             [this](int s, int f) { pushUiEvent({UiEvent::Kind::fretRelease, s, f, 0.f}); },
@@ -628,11 +565,14 @@ public:
                 else
                     pushUiEvent({UiEvent::Kind::keyswitch, ks, 0, vel});
             },
-            [this] { keyboardState.allNotesOff(0); pushUiEvent({UiEvent::Kind::panic, 0, 0, 0.f}); });
+            [this] { keyboardState.allNotesOff(0); pushUiEvent({UiEvent::Kind::panic, 0, 0, 0.f}); },
+            &keyswitchMap);
     }
     void getStateInformation(juce::MemoryBlock& data) override
     {
-        if (auto xml = state.copyState().createXml()) copyXmlToBinary(*xml, data);
+        auto saved = state.copyState();
+        saved.setProperty("facetKeyswitchNotes", keyswitchMap.serialise(), nullptr);
+        if (auto xml = saved.createXml()) copyXmlToBinary(*xml, data);
     }
     void setStateInformation(const void* data, int size) override
     {
@@ -651,12 +591,12 @@ public:
                 };
                 for (const auto* id : {"capoOn", "capoFret"})
                     backfill(id);
-#if TELECASTER_FACGCE
+                keyswitchMap.restore(restored.getProperty("facetKeyswitchNotes").toString());
+                restored.removeProperty("facetKeyswitchNotes", nullptr);
                 for (const auto* id : {"strum", "strumTime", "stringIntent", "strumRange", "mpe", "mpeBendRange", "mpeByString"})
                     backfill(id);
-#endif
                 state.replaceState(restored);
             }
     }
 };
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new GuitarProcessor(); }
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new FacetProcessor(); }

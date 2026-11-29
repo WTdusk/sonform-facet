@@ -1,7 +1,7 @@
 #pragma once
 
 #include <juce_audio_basics/juce_audio_basics.h>
-#include "Telecaster.h"
+#include "FacetEngine.h"
 
 class FacetMpe
 {
@@ -18,7 +18,7 @@ public:
         resetControllers();
     }
 
-    void setMemberRange(Telecaster& guitar, int range)
+    void setMemberRange(FacetEngine& guitar, int range)
     {
         if (range == configuredRange) return;
         configuredRange = range;
@@ -26,7 +26,7 @@ public:
         updateMembers(guitar);
     }
 
-    void panic(Telecaster& guitar)
+    void panic(FacetEngine& guitar)
     {
         guitar.silenceMpeNotes(0);
         resetControllers();
@@ -35,20 +35,20 @@ public:
 
     bool isMember(int channel) const noexcept { return channel >= 2 && channel <= members + 1; }
 
-    int noteOn(Telecaster& guitar, const juce::MidiMessage& msg, int string = -1) const
+    int noteOn(FacetEngine& guitar, const juce::MidiMessage& msg, int string = -1) const
     {
         const int channel = msg.getChannel();
         return guitar.mpeNoteOn(channel, msg.getNoteNumber(), msg.getFloatVelocity(), expressionFor(channel), string);
     }
 
-    void noteOff(Telecaster& guitar, const juce::MidiMessage& msg) const
+    void noteOff(FacetEngine& guitar, const juce::MidiMessage& msg) const
     {
         const int channel = msg.getChannel();
         guitar.mpeNoteOff(channel, msg.getNoteNumber(), sustain);
     }
 
     // Manager-channel performance CCs can still reach Facet's global mappings.
-    MessageResult handleExpression(Telecaster& guitar, const juce::MidiMessage& msg)
+    MessageResult handleExpression(FacetEngine& guitar, const juce::MidiMessage& msg)
     {
         const int channel = msg.getChannel();
         if (channel != 1 && !isMember(channel)) return MessageResult::consumed;
@@ -146,12 +146,12 @@ private:
     struct Channel
     {
         double wheel = 0;
-        Telecaster::Expression expression;
+        FacetEngine::Expression expression;
     };
 
     void resetControllers() noexcept { channels = {}; sustain = false; }
 
-    Telecaster::Expression expressionFor(int channel) const noexcept
+    FacetEngine::Expression expressionFor(int channel) const noexcept
     {
         const auto& state = channels[channel - 1];
         auto expression = state.expression;
@@ -159,14 +159,14 @@ private:
         return expression;
     }
 
-    void updateExpression(Telecaster& guitar, int channel) const
+    void updateExpression(FacetEngine& guitar, int channel) const
     {
         const auto expression = expressionFor(channel);
         if (channel == 1) guitar.setMpeZoneExpression(expression);
         else guitar.updateMpeExpression(channel, expression);
     }
 
-    void updateMembers(Telecaster& guitar) const
+    void updateMembers(FacetEngine& guitar) const
     {
         for (int ch = 2; ch <= members + 1; ++ch)
             updateExpression(guitar, ch);
