@@ -10,6 +10,30 @@
 
 namespace guitar_ui
 {
+// Platform-neutral face names: Segoe UI / Segoe Script only exist on Windows, so macOS
+// and Linux fall back to a face that ships with the OS instead of an arbitrary substitute.
+inline const char* uiFontFamily()
+{
+   #if JUCE_WINDOWS
+    return "Segoe UI";
+   #elif JUCE_MAC || JUCE_IOS
+    return "Helvetica Neue";
+   #else
+    return "Helvetica";
+   #endif
+}
+
+inline const char* scriptFontFamily()
+{
+   #if JUCE_WINDOWS
+    return "Segoe Script";
+   #elif JUCE_MAC || JUCE_IOS
+    return "Snell Roundhand";
+   #else
+    return "Cursive";
+   #endif
+}
+
 struct Palette
 {
     static constexpr uint32_t bgTop          = 0xfff7f6f3;
@@ -108,7 +132,7 @@ inline void drawSettingsCard(juce::Graphics& g, juce::Rectangle<float> bounds, c
     g.setColour(juce::Colour(Palette::border));
     g.drawRoundedRectangle(bounds.reduced(0.5f), 10.f, 1.f);
     g.setColour(juce::Colour(Palette::inkPrimary));
-    g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
+    g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, juce::Font::bold)));
     g.drawText(heading, bounds.withHeight(34.f).reduced(18.f, 0.f).toNearestInt(), juce::Justification::centredLeft);
     g.setColour(juce::Colour(Palette::border));
     g.drawHorizontalLine(static_cast<int>(bounds.getY() + 34.f), bounds.getX() + 16.f, bounds.getRight() - 16.f);
@@ -289,7 +313,7 @@ public:
 
         if (hasKey)
         {
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, toggled ? juce::Font::bold : juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, toggled ? juce::Font::bold : juce::Font::plain)));
             g.drawText(button.getButtonText(), area.removeFromLeft(area.getWidth() - 34), juce::Justification::centredLeft);
             g.setColour(toggled ? accent : juce::Colour(Palette::inkMuted));
             g.setFont(juce::Font(juce::FontOptions("Consolas", 10.5f, juce::Font::bold)));
@@ -297,7 +321,7 @@ public:
         }
         else
         {
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 11.f, toggled ? juce::Font::bold : juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 11.f, toggled ? juce::Font::bold : juce::Font::plain)));
             g.drawText(button.getButtonText(), area, juce::Justification::centred);
         }
     }
@@ -325,7 +349,7 @@ public:
     {
         auto area = getLocalBounds();
         g.setColour(juce::Colour(Palette::inkSecondary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 10.f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 10.f, juce::Font::bold)));
         g.drawText(title, area.removeFromTop(16), juce::Justification::centred);
 
         auto valueBox = area.removeFromBottom(16);
@@ -998,7 +1022,7 @@ private:
         };
         headstockPath = buildSmoothContour(kHeadstockPts, 0.35f);
         juce::GlyphArrangement lettering;
-        lettering.addLineOfText(juce::Font(juce::FontOptions("Segoe Script", 48.f, juce::Font::bold)),
+        lettering.addLineOfText(juce::Font(juce::FontOptions(scriptFontFamily(), 48.f, juce::Font::bold)),
                                 "Facet", 0.f, 0.f);
         facetDecal.clear();
         lettering.createPath(facetDecal);
@@ -2140,15 +2164,22 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> strumTimeAttachment;
 };
 
+struct FacetKeyswitchRow
+{
+    int action;
+    const char* name;
+    const char* behavior;
+    const char* group;
+
+    constexpr FacetKeyswitchRow(int a, const char* n, const char* b)
+        : action(a), name(n), behavior(b), group(nullptr) {}
+    constexpr FacetKeyswitchRow(int a, const char* n, const char* b, const char* g)
+        : action(a), name(n), behavior(b), group(g) {}
+};
+
 class KeyswitchSettings final : public juce::Component
 {
-    struct Row
-    {
-        int action;
-        const char* name;
-        const char* behavior;
-        const char* group = nullptr;
-    };
+    using Row = FacetKeyswitchRow;
 
     static constexpr std::array<Row, 10> techniqueRows{{
         {23, "Off (Retrigger)", "Latch", "LEGATO"},
@@ -2266,7 +2297,7 @@ public:
         drawSettingsCard(g, getLocalBounds().withHeight(generalHeight).toFloat(), "KEYSWITCH MAP");
         drawSettingsCard(g, getLocalBounds().withY(strumTop).withHeight(strumHeight).toFloat(), "STRUM MODE KEYSWITCHES");
         g.setColour(juce::Colour(Palette::inkSecondary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::plain)));
+        g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, juce::Font::plain)));
         g.drawText("Choose a note below C2 or above C7. Selecting an assigned note swaps the two mappings.",
                    padding, 42, getWidth() - 2 * padding - 164, 26, juce::Justification::centredLeft);
 
@@ -2307,11 +2338,11 @@ public:
             g.setColour(juce::Colour(Palette::border));
             g.drawRoundedRectangle(bounds.toFloat().reduced(0.5f), 6.f, 1.f);
             g.setColour(juce::Colour(Palette::inkSecondary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, juce::Font::bold)));
             const int textWidth = bounds.getWidth() - noteInset - 22;
             g.drawText(row.name, x + 12, y, textWidth, rowHeight, juce::Justification::centredLeft);
             g.setColour(juce::Colour(Palette::inkSecondary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 11.f, juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 11.f, juce::Font::plain)));
             g.drawText(row.behavior, bounds.getRight() - behaviorWidth - 8, y, behaviorWidth, rowHeight,
                        juce::Justification::centred);
         });
@@ -2497,7 +2528,7 @@ public:
             const juce::String offStr = offset == 0 ? "0 st" : (offset > 0 ? "+" + juce::String(offset) + " st" : juce::String(offset) + " st");
 
             g.setColour(juce::Colour(Palette::inkSecondary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, juce::Font::bold)));
             g.drawText("String " + juce::String(6 - s), 34, static_cast<int>(y), 90, 36, juce::Justification::centredLeft);
 
             g.setColour(juce::Colour(Palette::amber));
@@ -2525,10 +2556,10 @@ public:
         g.drawRoundedRectangle(capoBox, 7.f, 1.f);
 
         g.setColour(juce::Colour(Palette::inkPrimary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, juce::Font::bold)));
         g.drawText("Physical Capo", 34, 370, 120, 20, juce::Justification::centredLeft);
         g.setColour(juce::Colour(Palette::inkMuted));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 10.f, juce::Font::plain)));
+        g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 10.f, juce::Font::plain)));
         g.drawText(capoActive ? "Clamped on fretboard (drag on neck)" : "Off (hidden on guitar view)",
                    34, 390, 210, 18, juce::Justification::centredLeft);
 
@@ -2555,11 +2586,11 @@ public:
             g.drawRoundedRectangle(box, 7.f, 1.f);
 
             g.setColour(juce::Colour(Palette::inkPrimary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.5f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.5f, juce::Font::bold)));
             g.drawText(ccRows[static_cast<size_t>(i)].first, 614, static_cast<int>(y + 8), 270, 22, juce::Justification::centredLeft);
 
             g.setColour(juce::Colour(Palette::inkMuted));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 10.5f, juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 10.5f, juce::Font::plain)));
             g.drawText(ccRows[static_cast<size_t>(i)].second, 614, static_cast<int>(y + 32), 290, 20, juce::Justification::centredLeft);
         }
 
@@ -3012,7 +3043,7 @@ private:
         g.fillRoundedRectangle(16.f, 12.f, 4.f, 24.f, 2.f);
 
         g.setColour(juce::Colour(Palette::inkPrimary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 16.f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 16.f, juce::Font::bold)));
         g.drawText(model.title, 28, 7, 300, 20, juce::Justification::centredLeft);
 
         g.setColour(juce::Colour(Palette::inkSecondary));

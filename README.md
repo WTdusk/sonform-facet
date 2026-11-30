@@ -78,6 +78,28 @@ ctest --test-dir build -C Release --output-on-failure
 - 仅构建和运行 DSP 测试时，配置命令加 `-DFACET_PLUGIN=OFF`。
 - 使用 Inno Setup 6.4+ 在对应 `v<版本号>` 标签的干净源码检出中运行 `build-installer.ps1`，可生成安装程序与 `.sha256` 校验文件。
 
+### macOS / Logic Pro
+
+macOS 上同样使用 CMake，需 Xcode 或命令行工具。构建脚本会同时产出 **AU**（Logic Pro、GarageBand、MainStage 使用）、**VST3** 与独立版：
+
+```
+./build-mac.sh              # Release，本机架构
+UNIVERSAL=1 ./build-mac.sh  # Release，arm64 + x86_64 通用二进制
+./install-mac.sh            # 安装到 ~/Library/Audio/Plug-Ins 与 ~/Applications
+./package-mac.sh            # 生成 dist/SONFORM-Facet-<版本>-macOS.pkg
+./make-dmg.sh               # 把 pkg 与《安装说明》打成一个可分发的 .dmg
+```
+
+Logic Pro 只宿主 AU，不识别 VST3，因此 `FORMATS` 中必须保留 `AU`。安装后可用 `auval -v aumu Tfac Hpmd` 校验；校验通过即可在 **AU Instruments → WTdusk → SONFORM: Facet** 载入。
+
+在 Logic 中演奏多通道功能时注意两点：轨道 MIDI 通道需设为 **All**，通道 2–7 的按弦分发才会生效；MPE 需配合 Logic 的 MIDI Mono Mode 与钢琴卷帘的 Note Expression 视图使用。
+
+发布给其他 Mac 时，用 `CODESIGN_IDENTITY="Developer ID Application: …"` 指定证书，配合 `NOTARY_PROFILE` 完成公证，否则 Gatekeeper 会拦截。
+
+没有付费的 Apple Developer Program 账号时只能 ad-hoc 签名，`spctl` 会判定 `rejected (no usable signature)`，接收方首次安装需要在 Finder 中右键 → 打开放行一次。`make-dmg.sh` 生成的 DMG 内附《安装说明.txt》，把这一步写清楚了。`package-mac.sh` 会前置检查证书类型，避免用开发证书打出看似可分发的包。
+
+UI 字体按平台选择：Windows 使用 Segoe UI / Segoe Script，macOS 使用 Helvetica Neue / Snell Roundhand。
+
 ## 许可
 
 SONFORM Facet 由 **WTdusk** 开发，项目源码采用 [GNU AGPL-3.0-only](LICENSE.md)。随附的 [JUCE 9.0.2](JUCE-9.0.2/LICENSE.md) 使用其 AGPLv3 许可选项，第三方代码保留各自的许可声明。
@@ -113,6 +135,28 @@ The UI is organized into **PLAYER** and **SETTINGS**, with a gear button on the 
 
 - **MIDI Guitar**: Enable in **SETTINGS → MIDI INPUT** to drive strings 1–6 on channels 1–6 (toggle **Ch 1 = low string** to reverse), with configurable bend range (±1 to ±24 semitones, default ±2).
 - **MPE**: Set your controller or host to **MPE Lower Zone** and enable **MPE**. Channel 1 acts as manager (±2 st default, CC64 sustain); channels 2–16 carry per-note pitch bend (±48 st default), channel pressure (damping), and CC74 (brightness). Enable **MPE Per String** to map strings to fixed channels 2–7 (**Ch 2 = low string** reverses order).
+
+### macOS / Logic Pro
+
+The same CMake project builds on macOS with Xcode or the Command Line Tools. The helper scripts produce **AU** (for Logic Pro, GarageBand and MainStage), **VST3**, and the standalone app:
+
+```
+./build-mac.sh              # Release, native architecture
+UNIVERSAL=1 ./build-mac.sh  # Release, universal arm64 + x86_64
+./install-mac.sh            # installs into ~/Library/Audio/Plug-Ins and ~/Applications
+./package-mac.sh            # writes dist/SONFORM-Facet-<version>-macOS.pkg
+./make-dmg.sh               # bundles the pkg and the install note into a .dmg
+```
+
+Logic Pro hosts Audio Units only — it never loads VST3 — so `AU` must stay in `FORMATS`. Validate with `auval -v aumu Tfac Hpmd`, then load **AU Instruments → WTdusk → SONFORM: Facet**.
+
+Two Logic-specific notes: set the track's MIDI channel to **All** so the per-string channels 2–7 reach the plug-in, and use Logic's MIDI Mono Mode together with the piano roll's Note Expression view for MPE.
+
+When distributing to other Macs, pass `CODESIGN_IDENTITY="Developer ID Application: …"` and `NOTARY_PROFILE` for signing and notarization, otherwise Gatekeeper blocks the plug-in.
+
+Without a paid Apple Developer Program membership the build can only be signed ad-hoc, `spctl` reports `rejected (no usable signature)`, and the recipient has to Control-click → Open the package once. `make-dmg.sh` bundles a Chinese install note that walks through it, and `package-mac.sh` refuses anything that is not a Developer ID Application certificate.
+
+UI faces are chosen per platform: Segoe UI / Segoe Script on Windows, Helvetica Neue / Snell Roundhand on macOS.
 
 ### Build & License
 
