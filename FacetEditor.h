@@ -59,6 +59,14 @@ struct GuitarModelInfo
     int highMidi = 88;
 };
 
+// Kontakt numbers MIDI 60 (middle C) as C3.
+inline constexpr int octaveForMiddleC = 3;
+
+inline juce::String noteName(int note, bool includeOctave = true)
+{
+    return juce::MidiMessage::getMidiNoteName(note, true, includeOctave, octaveForMiddleC);
+}
+
 inline juce::String keyswitchFullName(int midiNote)
 {
     if (midiNote >= 0 && midiNote < 12)
@@ -74,18 +82,18 @@ inline juce::String keyswitchFullName(int midiNote)
     if (midiNote >= 30 && midiNote <= 35) return "Lock string " + juce::String(36 - midiNote);
     switch (midiNote)
     {
-        case holdHammerKey: return "C0  |  Hammer / Pull (Hold)";
+        case holdHammerKey: return noteName(midiNote) + "  |  Hammer / Pull (Hold)";
         case FacetKeyswitchMap::strumDownHigh: return "Downstroke (Strings 4-1)";
-        case holdSlideKey: return "C#0  |  Legato slide (Hold)";
+        case holdSlideKey: return noteName(midiNote) + "  |  Legato slide (Hold)";
         case FacetKeyswitchMap::strumUpHigh: return "Upstroke (Strings 4-1)";
-        case strumDownNote: return "A0  |  Downstroke (Strum mode)";
-        case strumUpNote: return "A#0  |  Upstroke (Strum mode)";
-        case 23: return "B0  |  Legato: Off (Retrigger)";
-        case 24: return "C1  |  Legato: Hammer-On / Pull-Off";
-        case 25: return "C#1  |  Legato: Slide (Velocity -> Speed)";
-        case 26: return "D1  |  Articulation: Sustain";
-        case 27: return "D#1  |  Articulation: Palm Mute";
-        case 28: return "E1  |  Articulation: Tapping";
+        case strumDownNote: return noteName(midiNote) + "  |  Downstroke (Strum mode)";
+        case strumUpNote: return noteName(midiNote) + "  |  Upstroke (Strum mode)";
+        case 23: return noteName(midiNote) + "  |  Legato: Off (Retrigger)";
+        case 24: return noteName(midiNote) + "  |  Legato: Hammer-On / Pull-Off";
+        case 25: return noteName(midiNote) + "  |  Legato: Slide (Velocity -> Speed)";
+        case 26: return noteName(midiNote) + "  |  Articulation: Sustain";
+        case 27: return noteName(midiNote) + "  |  Articulation: Palm Mute";
+        case 28: return noteName(midiNote) + "  |  Articulation: Tapping";
         default: return {};
     }
 }
@@ -94,11 +102,6 @@ inline juce::String keyswitchActionName(int action)
 {
     const auto full = keyswitchFullName(action);
     return full.contains("  |  ") ? full.fromFirstOccurrenceOf("  |  ", false, false) : full;
-}
-
-inline juce::String keyswitchNoteName(int note)
-{
-    return juce::MidiMessage::getMidiNoteName(note, true, true, 4);
 }
 
 inline void drawSettingsCard(juce::Graphics& g, juce::Rectangle<float> bounds, const juce::String& heading)
@@ -358,7 +361,7 @@ public:
     BrightGuitarKeyboard(juce::MidiKeyboardState& state, const GuitarModelInfo& info)
         : MidiKeyboardComponent(state, horizontalKeyboard), model(info)
     {
-        setOctaveForMiddleC(4);
+        setOctaveForMiddleC(octaveForMiddleC);
         setScrollButtonsVisible(false);
         setColour(whiteNoteColourId, juce::Colour(0xffffffff));
         setColour(blackNoteColourId, juce::Colour(0xff2b303a));
@@ -381,7 +384,7 @@ public:
     juce::String keyswitchTooltip(int note, bool strumming) const
     {
         const int action = FacetKeyswitchMap::actionFor(keyswitchNotes, note, strumming);
-        return action >= 0 ? keyswitchNoteName(note) + "  |  " + keyswitchActionName(action)
+        return action >= 0 ? noteName(note) + "  |  " + keyswitchActionName(action)
                            : juce::String{};
     }
 
@@ -444,7 +447,7 @@ private:
     void refreshTooltip()
     {
         const auto tooltip = keyswitchTooltip(hoveredMidi, strumMode);
-        setTooltip(tooltip.isNotEmpty() ? tooltip : hoveredMidi >= 0 ? keyswitchNoteName(hoveredMidi) : juce::String{});
+        setTooltip(tooltip.isNotEmpty() ? tooltip : hoveredMidi >= 0 ? noteName(hoveredMidi) : juce::String{});
     }
 
     void drawKeyOverlay(int note, juce::Graphics& g, juce::Rectangle<float> area) const
@@ -515,7 +518,7 @@ private:
         {
             g.setColour(isDown ? juce::Colours::white : text);
             g.setFont(juce::Font(juce::FontOptions("Consolas", 9.5f, juce::Font::plain)));
-            g.drawText(juce::MidiMessage::getMidiNoteName(note, true, true, 4),
+            g.drawText(noteName(note),
                        area.toNearestInt().removeFromBottom(14), juce::Justification::centred);
         }
     }
@@ -1787,7 +1790,7 @@ private:
                     g.setColour(juce::Colour(Palette::skyBright));
                     g.drawEllipse(cx - r, cy - r, r * 2.f, r * 2.f, 1.5f);
                     const juce::String txt = showNoteNames
-                        ? juce::MidiMessage::getMidiNoteName(openNote + f, true, false, 4)
+                        ? noteName(openNote + f, false)
                         : juce::String(f);
                     g.setColour(juce::Colours::white);
                     g.setFont(juce::Font(juce::FontOptions("Consolas", 7.2f, juce::Font::bold)));
@@ -1841,7 +1844,7 @@ private:
 
             const int midiNote = openNote + sv.activeFret;
             const juce::String label = showNoteNames
-                ? juce::MidiMessage::getMidiNoteName(midiNote, true, false, 4)
+                ? noteName(midiNote, false)
                 : juce::String(sv.activeFret);
             g.setFont(juce::Font(juce::FontOptions("Consolas", label.length() > 2 ? 7.f : 8.f, juce::Font::bold)));
             g.drawText(label, juce::Rectangle<float>(markerX - r, markerY - r, r * 2.f, r * 2.f).toNearestInt(),
@@ -1933,14 +1936,18 @@ public:
             apvts, "mpeByString", mpeStringToggle);
         stringChoice.addItem("Auto string", 1);
         for (int s = 0; s < 6; ++s) stringChoice.addItem("Lock string " + juce::String(6 - s), s + 2);
-        stringChoice.onChange = [this] { if (keyswitchCallback) keyswitchCallback(28 + stringChoice.getSelectedId(), 1.f); };
+        stringChoice.onChange = [this]
+        {
+            if (keyswitchCallback && stringChoice.isVisible() && stringChoice.isEnabled())
+                keyswitchCallback(28 + stringChoice.getSelectedId(), 1.f);
+        };
         addAndMakeVisible(stringChoice);
-        setupSwitchBtn(artSustain, "Sustain", "D1", Palette::amber, 26, 0.8f);
-        setupSwitchBtn(artMute, "Palm Mute", "D#1", Palette::rose, 27, 0.8f);
-        setupSwitchBtn(artTap, "Tapping", "E1", Palette::emerald, 28, 0.8f);
-        setupSwitchBtn(legOff, "Off", "B0", Palette::inkSecondary, 23, 0.8f);
-        setupSwitchBtn(legHammer, "Hammer / Pull", "C1", Palette::sky, 24, 0.8f);
-        setupSwitchBtn(legSlide, "Legato slide", "C#1", Palette::sky, 25, 0.7f);
+        setupSwitchBtn(artSustain, "Sustain", Palette::amber, 26, 0.8f);
+        setupSwitchBtn(artMute, "Palm Mute", Palette::rose, 27, 0.8f);
+        setupSwitchBtn(artTap, "Tapping", Palette::emerald, 28, 0.8f);
+        setupSwitchBtn(legOff, "Off", Palette::inkSecondary, 23, 0.8f);
+        setupSwitchBtn(legHammer, "Hammer / Pull", Palette::sky, 24, 0.8f);
+        setupSwitchBtn(legSlide, "Legato slide", Palette::sky, 25, 0.7f);
 
         slideSlider.setSliderStyle(juce::Slider::LinearHorizontal);
         slideSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
@@ -1956,8 +1963,8 @@ public:
         strumToggle.getProperties().set("accentColour", static_cast<int>(Palette::emerald));
         addAndMakeVisible(strumToggle);
         strumAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, "strum", strumToggle);
-        setupSwitchBtn(strumDown, "Downstroke", "A0", Palette::emerald, strumDownNote, 0.85f);
-        setupSwitchBtn(strumUp, "Upstroke", "A#0", Palette::emerald, strumUpNote, 0.85f);
+        setupSwitchBtn(strumDown, "Downstroke", Palette::emerald, strumDownNote, 0.85f);
+        setupSwitchBtn(strumUp, "Upstroke", Palette::emerald, strumUpNote, 0.85f);
         strumSlider.setSliderStyle(juce::Slider::LinearHorizontal);
         strumSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         strumSlider.setTitle("Strum duration");
@@ -1996,7 +2003,7 @@ public:
             {
                 if (props.remove("keyLabel")) button->repaint();
             }
-            else if (props.set("keyLabel", keyswitchNoteName(note)))
+            else if (props.set("keyLabel", noteName(note)))
                 button->repaint();
         }
     }
@@ -2022,7 +2029,13 @@ public:
         intentChoice.setEnabled(keyboardMode && !strumming && snap.selectedString < 0);
         lowFirst.setEnabled(channelMode || mpeByString);
         lowFirst.setButtonText(mpeByString ? "Ch 2 = low string" : "Ch 1 = low string");
+        stringChoice.setVisible(!strumming);
         stringChoice.setEnabled(keyboardMode && !strumming);
+        artTap.setVisible(!strumming);
+        legOff.setVisible(!strumming);
+        legHammer.setVisible(!strumming);
+        legSlide.setVisible(!strumming);
+        slideSlider.setVisible(!strumming);
         strumToggle.setEnabled(keyboardMode);
         bendChoice.setVisible(!mpe);
         mpeBendChoice.setVisible(mpe);
@@ -2044,7 +2057,7 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        drawSettingsCard(g, {0.f, 0.f, 560.f, 436.f}, "ARTICULATION & LEGATO");
+        drawSettingsCard(g, {0.f, 0.f, 560.f, 436.f}, artTap.isVisible() ? "ARTICULATION & LEGATO" : "STRUM ARTICULATION");
         drawSettingsCard(g, {578.f, 0.f, 594.f, 308.f}, "PLAYING CONTROLS");
         drawSettingsCard(g, {578.f, 320.f, 594.f, 116.f}, "STRUM");
 
@@ -2052,11 +2065,14 @@ public:
         g.setFont(juce::Font(juce::FontOptions("Consolas", 10.5f, juce::Font::bold)));
 
         g.drawText("ARTICULATION", 20, 52, 400, 18, juce::Justification::centredLeft);
-        g.drawText("LEGATO MODE", 20, 146, 400, 18, juce::Justification::centredLeft);
-        g.drawText("SLIDE DURATION", 20, 224, 200, 18, juce::Justification::centredLeft);
-        g.setColour(juce::Colour(Palette::sky));
-        g.drawText(juce::String(juce::roundToInt(slideSlider.getValue())) + " ms", 460, 224, 80, 18, juce::Justification::centredRight);
-        g.setColour(juce::Colour(Palette::inkSecondary));
+        if (slideSlider.isVisible())
+        {
+            g.drawText("LEGATO MODE", 20, 146, 400, 18, juce::Justification::centredLeft);
+            g.drawText("SLIDE DURATION", 20, 224, 200, 18, juce::Justification::centredLeft);
+            g.setColour(juce::Colour(Palette::sky));
+            g.drawText(juce::String(juce::roundToInt(slideSlider.getValue())) + " ms", 460, 224, 80, 18, juce::Justification::centredRight);
+            g.setColour(juce::Colour(Palette::inkSecondary));
+        }
         g.drawText("PICKUP SELECTOR (3-WAY)", 20, 320, 300, 18, juce::Justification::centredLeft);
         const auto duration = strumSlider.getBounds().withY(367).withHeight(18);
         g.drawText("DURATION", duration, juce::Justification::centredLeft);
@@ -2098,11 +2114,11 @@ public:
     }
 
 private:
-    void setupSwitchBtn(juce::TextButton& b, const juce::String& label, const juce::String& keyName,
+    void setupSwitchBtn(juce::TextButton& b, const juce::String& label,
                         uint32_t accent, int midiKey, float vel)
     {
         b.setButtonText(label);
-        b.getProperties().set("keyLabel", keyName);
+        b.getProperties().set("keyLabel", noteName(midiKey));
         b.getProperties().set("accentColour", static_cast<int>(accent));
         b.getProperties().set("ledPill", true);
         b.onClick = [this, midiKey, vel]
@@ -2219,11 +2235,11 @@ public:
             note.getProperties().set("keyswitchNote", true);
             note.setColour(juce::ComboBox::textColourId, juce::Colour(Palette::amber));
             note.addItem("Unassigned", unassignedItem);
-            note.addSectionHeading("Below C2");
+            note.addSectionHeading("Below " + noteName(36));
             for (int midi = 0; midi < 128; ++midi)
             {
-                if (midi == 97) note.addSectionHeading("Above C7");
-                if (FacetKeyswitchMap::isAssignable(midi)) note.addItem(keyswitchNoteName(midi), midi + 1);
+                if (midi == 97) note.addSectionHeading("Above " + noteName(96));
+                if (FacetKeyswitchMap::isAssignable(midi)) note.addItem(noteName(midi), midi + 1);
             }
             note.onChange = [this, index]
             {
@@ -2267,7 +2283,7 @@ public:
         drawSettingsCard(g, getLocalBounds().withY(strumTop).withHeight(strumHeight).toFloat(), "STRUM MODE KEYSWITCHES");
         g.setColour(juce::Colour(Palette::inkSecondary));
         g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::plain)));
-        g.drawText("Choose a note below C2 or above C7. Selecting an assigned note swaps the two mappings.",
+        g.drawText("String selection applies to single notes. Assigning an occupied note swaps bindings.",
                    padding, 42, getWidth() - 2 * padding - 164, 26, juce::Justification::centredLeft);
 
         g.drawText("Active only in Strum mode.", padding, strumTop + 42, getWidth() - 2 * padding, 26,
@@ -2493,7 +2509,7 @@ public:
 
             const int offset = readIntParam("tune" + juce::String(s), 0);
             const int midi = model.openMidi[static_cast<size_t>(s)] + offset;
-            const juce::String noteName = juce::MidiMessage::getMidiNoteName(midi, true, true, 4);
+            const auto openNoteName = noteName(midi);
             const juce::String offStr = offset == 0 ? "0 st" : (offset > 0 ? "+" + juce::String(offset) + " st" : juce::String(offset) + " st");
 
             g.setColour(juce::Colour(Palette::inkSecondary));
@@ -2504,12 +2520,12 @@ public:
             g.setFont(juce::Font(juce::FontOptions("Consolas", 13.5f, juce::Font::bold)));
             if (capoActive)
             {
-                const juce::String capoNote = juce::MidiMessage::getMidiNoteName(midi + capoFret, true, true, 4);
-                g.drawText(noteName + " -> " + capoNote, 130, static_cast<int>(y), 115, 36, juce::Justification::centred);
+                const juce::String capoNote = noteName(midi + capoFret);
+                g.drawText(openNoteName + " -> " + capoNote, 130, static_cast<int>(y), 115, 36, juce::Justification::centred);
             }
             else
             {
-                g.drawText(noteName, 160, static_cast<int>(y), 70, 36, juce::Justification::centred);
+                g.drawText(openNoteName, 160, static_cast<int>(y), 70, 36, juce::Justification::centred);
             }
 
             g.setColour(juce::Colour(Palette::inkMuted));
@@ -2915,8 +2931,8 @@ private:
 
     void fitKeyboard()
     {
-        viewLow = 12;  // C0
-        viewHigh = 100; // E7
+        viewLow = 12;  // C-1
+        viewHigh = 100; // E6
         layoutKeyboard();
     }
 
@@ -2997,7 +3013,7 @@ private:
             hi = std::max(hi, open + 24);
         }
         keyboard.setPerformanceState(snapshot.articulation, snapshot.baseLegatoMode, snapshot.heldLegatoKey,
-                                    channelMode || strumming || mpe ? -2 : snapshot.selectedString, lo, hi, strumming);
+                                    channelMode || mpe || strumming ? -2 : snapshot.selectedString, lo, hi, strumming);
         repaint();
     }
 
@@ -3083,18 +3099,25 @@ private:
         }
         cursorX = drawPill(cursorX, "ARTICULATION", artName, artCol);
 
-        juce::String legName = "Hammer / Pull";
-        uint32_t legCol = Palette::sky;
-        if (snapshot.legatoMode == 0)
+        const bool strumming = readParam("strum", 0.f) >= .5f && readParam("mpe", 0.f) < .5f
+            && readParam("midiGuitar", 0.f) < .5f;
+        if (strumming)
+            cursorX = drawPill(cursorX, "MODE", "Strum", Palette::emerald);
+        else
         {
-            legName = "Off";
-            legCol = Palette::inkSecondary;
+            juce::String legName = "Hammer / Pull";
+            uint32_t legCol = Palette::sky;
+            if (snapshot.legatoMode == 0)
+            {
+                legName = "Off";
+                legCol = Palette::inkSecondary;
+            }
+            else if (snapshot.legatoMode >= 2 && snapshot.legatoMode < static_cast<int>(legatoKeys.size()))
+            {
+                legName = juce::String(legatoNames[snapshot.legatoMode]) + " " + juce::String(juce::roundToInt(snapshot.slideMs)) + " ms";
+            }
+            cursorX = drawPill(cursorX, snapshot.heldLegatoKey < 0 ? "LEGATO" : "LEGATO HOLD", legName, legCol);
         }
-        else if (snapshot.legatoMode >= 2 && snapshot.legatoMode < static_cast<int>(legatoKeys.size()))
-        {
-            legName = juce::String(legatoNames[snapshot.legatoMode]) + " " + juce::String(juce::roundToInt(snapshot.slideMs)) + " ms";
-        }
-        cursorX = drawPill(cursorX, snapshot.heldLegatoKey < 0 ? "LEGATO" : "LEGATO HOLD", legName, legCol);
 
         const int hp = static_cast<int>(std::lround(readParam("handPos", 0.f)));
         const int ccHp = static_cast<int>(std::lround(readParam("ccHandPos", 20.f)));
@@ -3118,7 +3141,7 @@ private:
                 ? snapshot.openMidi[static_cast<size_t>(s)]
                 : model.openMidi[static_cast<size_t>(s)];
             activeNotes += "S" + juce::String(6 - s) + ":" + juce::String(f)
-                         + "(" + juce::MidiMessage::getMidiNoteName(open + f, true, true, 4) + ")";
+                         + "(" + noteName(open + f) + ")";
         }
         if (activeNotes.isNotEmpty())
         {
