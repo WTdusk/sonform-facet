@@ -39,13 +39,13 @@ static bool checkKeyswitchSettings(juce::AudioProcessor& processor, juce::Compon
         const int assigned = FacetKeyswitchMap::defaults[i];
         const auto* note = findNote(action);
         if (!note || note->getBounds().isEmpty() || !table->getLocalBounds().contains(note->getBounds())
-            || note->getText() != (assigned < 0 ? juce::String("Unassigned") : guitar_ui::keyswitchNoteName(assigned))
+            || note->getText() != (assigned < 0 ? juce::String("Unassigned") : guitar_ui::noteName(assigned))
             || note->getNumItems() != 68 || note->getItemText(0) != "Unassigned")
             return fail(__LINE__);
         for (int item = 1; item < note->getNumItems(); ++item)
         {
             const int midi = note->getItemId(item) - 1;
-            if (!FacetKeyswitchMap::isAssignable(midi) || note->getItemText(item) != guitar_ui::keyswitchNoteName(midi))
+            if (!FacetKeyswitchMap::isAssignable(midi) || note->getItemText(item) != guitar_ui::noteName(midi))
                 return fail(__LINE__);
         }
     }
@@ -68,13 +68,13 @@ static bool checkKeyswitchSettings(juce::AudioProcessor& processor, juce::Compon
         lockFirst->onChange();
     };
     assign(34);
-    if (lockSecond->getText() != "B1" || lockFirst->getText() != "A#1") return fail(__LINE__);
+    if (lockSecond->getText() != "B0" || lockFirst->getText() != "A#0") return fail(__LINE__);
     lockFirst->setSelectedItemIndex(0, juce::dontSendNotification);
     lockFirst->onChange();
     if (lockFirst->getText() != "Unassigned") return fail(__LINE__);
     reset->onClick();
     assign(97);
-    if (lockFirst->getText() != "C#7") return fail(__LINE__);
+    if (lockFirst->getText() != "C#6") return fail(__LINE__);
 
     juce::MemoryBlock saved;
     processor.getStateInformation(saved);
@@ -93,7 +93,7 @@ static bool checkKeyswitchSettings(juce::AudioProcessor& processor, juce::Compon
     const bool routingWorks = render(97, true) == 0.f && render(35, true) > 0.f
                            && render(35, false) == 0.f && render(97, false) > 0.f;
     reset->onClick();
-    if (!routingWorks || lockFirst->getText() != "B1" || lockSecond->getText() != "A#1") return fail(__LINE__);
+    if (!routingWorks || lockFirst->getText() != "B0" || lockSecond->getText() != "A#0") return fail(__LINE__);
 
     FacetKeyswitchMap legacy;
     legacy.restore("0,1,2,3,4,5,6,7,8,9,10,11,12,13,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35");
@@ -102,7 +102,37 @@ static bool checkKeyswitchSettings(juce::AudioProcessor& processor, juce::Compon
     return FacetKeyswitchMap::actionFor(roundTrip.snapshot(), 12, false) == holdHammerKey
         && FacetKeyswitchMap::actionFor(roundTrip.snapshot(), 12, true) == FacetKeyswitchMap::strumDownHigh
         && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 21, false) == -1
-        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 21, true) == strumDownNote;
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 21, true) == strumDownNote
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 25, true) == -1
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 28, true) == -1
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 27, true) == 27
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 29, true) == -1
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 35, true) == -1;
+}
+
+static bool checkStrumAudio()
+{
+    auto render = [](int trigger, int chordSample, int triggerSample)
+    {
+        std::unique_ptr<juce::AudioProcessor> plugin(createPluginFilter());
+        for (auto* param : plugin->getParameters())
+            if (auto* id = dynamic_cast<juce::AudioProcessorParameterWithID*>(param); id && id->paramID == "strum")
+                param->setValueNotifyingHost(1.f);
+        plugin->prepareToPlay(48000, 2048);
+        juce::AudioBuffer<float> audio(2, 2048);
+        juce::MidiBuffer midi;
+        if (trigger >= 0) midi.addEvent(juce::MidiMessage::noteOn(1, trigger, .8f), triggerSample);
+        for (int note : {41, 45, 48, 55, 60, 64})
+            midi.addEvent(juce::MidiMessage::noteOn(1, note, .8f), chordSample);
+        plugin->processBlock(audio, midi);
+        const int start = std::min(chordSample, triggerSample);
+        if (audio.getMagnitude(0, start) != 0.f) return -1.f;
+        return audio.getMagnitude(0, 2048);
+    };
+    return render(21, 32, 32) > 0.f && render(22, 32, 32) > 0.f
+        && render(12, 32, 32) > 0.f && render(13, 32, 32) > 0.f
+        && render(21, 32, 33) > 0.f && render(21, 33, 32) == 0.f
+        && render(-1, 32, 32) == 0.f;
 }
 
 static bool checkMpeRouting()
@@ -411,6 +441,11 @@ int main(int argc, char** argv)
     processor->prepareToPlay(48000, 64);
     std::unique_ptr<juce::AudioProcessorEditor> editor(processor->createEditorAndMakeActive());
     if (processor->getName() != "SONFORM: Facet") return 1;
+    if (!checkStrumAudio())
+    {
+        std::cerr << "Strum MIDI audio routing failed\n";
+        return 1;
+    }
     if (argc == 3 && juce::String(argv[1]).startsWith("--preview"))
     {
         auto& ui = static_cast<guitar_ui::FacetEditor&>(*editor);
@@ -435,10 +470,13 @@ int main(int argc, char** argv)
     for (auto* child : editor->getChildren())
         if (auto* candidate = dynamic_cast<guitar_ui::BrightGuitarKeyboard*>(child)) keyboard = candidate;
     if (!keyboard || keyboard->getRangeStart() != 12 || keyboard->getRangeEnd() != 100
+        || keyboard->getOctaveForMiddleC() != 3
+        || guitar_ui::noteName(12) != "C-1" || guitar_ui::noteName(36) != "C1"
+        || guitar_ui::noteName(60) != "C3" || guitar_ui::noteName(96) != "C6"
         || keyboard->getRectangleForKey(holdHammerKey).getCentreX() >= keyboard->getRectangleForKey(holdSlideKey).getCentreX()
         || keyboard->getRectangleForKey(holdSlideKey).getCentreX() >= keyboard->getRectangleForKey(23).getCentreX()
-        || !guitar_ui::keyswitchFullName(holdHammerKey).contains("(Hold)")
-        || !guitar_ui::keyswitchFullName(holdSlideKey).contains("(Hold)")
+        || !guitar_ui::keyswitchFullName(holdHammerKey).startsWith("C-1  |  ")
+        || !guitar_ui::keyswitchFullName(holdSlideKey).startsWith("C#-1  |  ")
         || !guitar_ui::keyswitchFullName(FacetKeyswitchMap::strumUpHigh).contains("Upstroke")
         || guitar_ui::keyswitchFullName(30) != "Lock string 6" || guitar_ui::keyswitchFullName(35) != "Lock string 1")
     {
@@ -525,9 +563,22 @@ int main(int argc, char** argv)
     auto* range = findControl<juce::ComboBox>(*settings, "All strings");
     auto* strum = findControl<juce::TextButton>(*settings, "Strum mode");
     if (!range || !strum || range->getNumItems() != 8 || range->getBounds().isEmpty()) return 1;
+    FretboardSnapshot lockedStringSnapshot;
+    lockedStringSnapshot.selectedString = 5;
+    settings->syncState(lockedStringSnapshot, 0, 0);
+    if (!menu->isVisible() || !menu->isEnabled() || menu->getSelectedId() != 7) return 1;
     strum->setToggleState(true, juce::sendNotificationSync);
-    settings->syncState(FretboardSnapshot{}, 0, 0);
-    if (!range->isEnabled()) return 1;
+    settings->syncState(lockedStringSnapshot, 0, 0);
+    if (menu->isVisible() || menu->isEnabled()) return 1;
+    const auto mapping = FacetKeyswitchMap::defaults;
+    for (int note = 29; note <= 35; ++note)
+        if (FacetKeyswitchMap::actionFor(mapping, note, true) != -1
+            || FacetKeyswitchMap::actionFor(mapping, note, false) != note) return 1;
+    auto* tapping = findControl<juce::TextButton>(*settings, "Tapping");
+    auto* slide = findControl<juce::TextButton>(*settings, "Legato slide");
+    auto* palm = findControl<juce::TextButton>(*settings, "Palm Mute");
+    if (!range->isEnabled() || !tapping || !slide || !palm
+        || tapping->isVisible() || slide->isVisible() || !palm->isVisible()) return 1;
     range->setSelectedId(7, juce::sendNotificationSync);
     bool rangeApplied = false;
     for (auto* param : processor->getParameters())
@@ -536,12 +587,15 @@ int main(int argc, char** argv)
     if (!rangeApplied) return 1;
     strum->setToggleState(false, juce::sendNotificationSync);
     settings->syncState(FretboardSnapshot{}, 0, 0);
-    if (range->isEnabled()) return 1;
+    if (range->isEnabled() || !tapping->isVisible() || !slide->isVisible() || !menu->isVisible()) return 1;
+    settings->syncState(lockedStringSnapshot, 0, 0);
+    if (!menu->isEnabled() || menu->getSelectedId() != 7) return 1;
+    settings->syncState(FretboardSnapshot{}, 0, 0);
 
     auto* autoStringKey = dynamic_cast<juce::ComboBox*>(findControl<juce::TextButton>(*editor, "Reset Keyswitches")
         ->getParentComponent()->findChildWithID("keyswitchNote_29"));
     if (!autoStringKey) return 1;
-    if (autoStringKey->getText() != "F1") return 1;
+    if (autoStringKey->getText() != "F0") return 1;
 
     // Deliver a stale timer frame between the actual menu edit and its asynchronous callback.
     menu->setSelectedId(7, juce::sendNotificationAsync);
@@ -553,7 +607,7 @@ int main(int argc, char** argv)
         {
             juce::AudioBuffer<float> audio(2, 64);
             juce::MidiBuffer midi;
-            // F2 is playable automatically, but out of range on the selected high E string.
+            // MIDI 41 is playable automatically, but out of range on the selected high E string.
             midi.addEvent(juce::MidiMessage::noteOn(1, 41, 0.8f), 0);
             processor->processBlock(audio, midi);
             const bool locked = audio.getMagnitude(0, 64) == 0.f;

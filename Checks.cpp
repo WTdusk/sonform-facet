@@ -257,7 +257,27 @@ static void checkMomentaryLegato()
     guitar.inputNote(2, holdSlideKey, .8f, false);
     guitar.setStrum(true, 32.f);
     guitar.inputNote(1, holdSlideKey, .8f, false);
-    require(guitar.activeLegatoMode() == 0, "Strum mode keeps the original C#0 stroke mapping");
+    require(guitar.activeLegatoMode() == 0, "Strum mode keeps the MIDI 13 stroke mapping");
+
+    guitar.setStrum(false, 32.f);
+    guitar.setLegatoMode(2, 190.f);
+    guitar.inputNote(1, 28, .8f, false); // Tapping in single-note mode.
+    guitar.inputNote(1, 34, .8f, false); // Lock a string before entering strum mode.
+    guitar.setStrum(true, 32.f);
+    require(guitar.activeLegatoMode() == 0 && guitar.activeArticulation() == 1,
+            "Strum suspends single-note techniques");
+    guitar.inputNote(1, 27, .8f, false);
+    guitar.inputNote(1, 28, .8f, false);
+    guitar.inputNote(1, 24, .8f, false);
+    guitar.inputNote(1, 35, .8f, false);
+    require(guitar.activeLegatoMode() == 0 && guitar.activeArticulation() == 2 && guitar.selectedString() == 4,
+            "Strum suppresses single-note articulations but remembers string selection");
+    guitar.setStrum(false, 32.f);
+    require(guitar.selectedString() == 4, "Returning to single notes restores the previous string lock");
+    guitar.inputNote(1, 29, .8f, false);
+    require(guitar.selectedString() == -1, "Automatic string selection clears the lock");
+    require(guitar.activeLegatoMode() == 2 && guitar.activeArticulation() == 3 && guitar.activeSlideMs() == 190.f,
+            "Returning to single notes restores tapping and legato");
 }
 
 static void checkFacetCapo()

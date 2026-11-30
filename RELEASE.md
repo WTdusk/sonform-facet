@@ -1,63 +1,35 @@
-# SONFORM Facet 0.4.0
+# SONFORM Facet 0.4.1
 
-Windows x64 · VST3 和独立版 · [English](#english)
+Windows x64 · VST3 and standalone · [English](#english)
 
 ## 本版更新
 
-- **品丝建模与滑弦音色优化**：
-  - 新增**品冠接触建模（Fret Contact Modeling）**：上滑过品时依据当前弦余振与滑移速度动态触发品丝截断瞬态；下滑露出新品冠时将剩余弦振动投影到新支撑点，激发短促阻尼的接触响应与能量衰减，使滑弦与换品具备真实的物理过品质感。
-  - 引入**分品位声学响应**与滑弦频谱塑形：按不同品位调整高频亮度、后期衰减与击勾电平，结合各弦上/下滑频谱倾斜及光面弦滑动接触对高次泛音的抑制，沿用起始拨弦余振穿过滑移并在抵达目标品后自然衰减。
-  - 统一为单一 **Legato slide** 模式（默认 MIDI 25），支持同弦双向滑弦，面板可调 **40–320 ms**；旧键位 MIDI 14–18 和 120 均映射至该模式，移除自动滑入、松键滑出与落点重拨。
-- **临时连奏键（Hold Legato Keys）**：按住 **C0（MIDI 12）** 临时切换为击勾弦，按住 **C#0（MIDI 13）** 临时切换为连奏滑弦（力度控制速度），松开后自动恢复原有模式；双键同时按住时后按优先，扫弦模式下继续触发 4–1 弦扫弦。
-- **自定义键位映射（Keyswitch Map）**：在 **SETTINGS** 页面新增 **KEYSWITCH MAP** 与 **STRUM MODE KEYSWITCHES**，保留基础连奏、奏法、**指定弦（29 自动选弦 / 30–35 锁定 6–1 弦）** 与默认扫弦键位，支持重映射到 C2 以下或 C7 以上的任意键位，或设为 **Unassigned** 留空；选择已占用键位时自动互换，支持一键恢复出厂默认，并随宿主工程保存。
-- **界面布局重构**：顶栏精简为 **PLAYER** 与 **SETTINGS** 两个主页面，**PLAYER** 页专注指板演奏与当前激活状态展示；点击右上角齿轮可进入 **Playing controls** 子页集中调节奏法、连奏、拾音器与扫弦参数。
+- **音名显示**与 Kontakt 一致，中央 C（MIDI 60）显示为 C3。实际音高和 MIDI 编号保持原值。
+- **连奏滑弦**：滑动时减缓基音和低次泛音的衰减，让抵达目标品前的余音更清楚。实时合成手指摩擦声，随滑速和力度变化，绕弦上的摩擦声较明显。
+- **单音拨弦**：扩大轻拨与重拨的音色差异，力度会影响高次泛音和音头。
+- **扫弦**：扩大轻扫与重扫的力度差异。同一采样点收到和弦与扫弦键时，先更新按弦再触发扫弦。扫弦时隐藏指定弦控件并停用指定弦切换键。退出后恢复原来的指定弦、单音奏法与连奏设置。
+- **4–1 弦扫弦键**：恢复 C-1 / C#-1（MIDI 12 / 13）的默认下扫 / 上扫绑定。单音模式下，这对键仍用于临时击勾弦 / 滑弦。旧工程若将扫弦动作保存为未分配，可在 Keyswitch Map 中单独补绑。
 
-## 下载与安装
+## 下载与验证
 
-从发布附件选择所需文件：
+安装程序可分别安装 VST3 与独立版，包含 Facet 源码和 `LICENSE.md`，发布者为 **WTdusk**。二进制文件未做 Authenticode 数字签名。
 
-| 文件 | 用途 |
-| --- | --- |
-| `SONFORM-Facet-0.4.0-Windows-x64-Setup.exe` | Windows 安装向导，可分别勾选 VST3、独立版并指定安装路径。 |
-| `SONFORM-Facet-0.4.0-Windows-x64.zip` | 便携包手动安装。解压后复制完整 `SONFORM Facet.vst3` 目录包，或直接运行独立版 EXE。 |
-| `SHA256SUMS.txt` | 核对安装程序与便携 ZIP 的 SHA-256 校验值。 |
-
-安装包与便携 ZIP 均附带对应源码与 `LICENSE.md`，发布者信息为 **WTdusk**（二进制文件未做 Authenticode 数字签名）。
-
-## 兼容性与验证
-
-- 兼容旧版本工程状态与参数回填（包含 Capo、Strum、MPE 及新增的 Keyswitch Map 映射）。
-- Windows x64 Release 构建通过，`facet_dsp` 和 `facet_editor` 测试均通过。
+- Windows x64 Release 构建通过。
+- `facet_dsp` 与 `facet_editor` 测试均通过。
+- 安装程序：`SONFORM-Facet-0.4.1-Windows-x64-Setup.exe`。
 
 ---
 
 ## English
 
-Windows x64 · VST3 and standalone
-
 ### What’s changed
 
-- **Fret Modeling & Improved Slide Tone**:
-  - Added **Fret Contact Modeling**: upward slides excite dynamic fret-crown interception transients scaled by remaining string vibration and slide speed; downward slides project remaining motion onto newly exposed crowns with brief contact damping and bridge/string support handover.
-  - Added **per-fret acoustic response** (brightness, late decay, hammer/pull levels) alongside per-string directional spectral tilt and plain-string partial damping. Legato slides carry the initial pluck’s vibration through the shift and decay naturally after arrival.
-  - Unified into a single **Legato slide** mode (default MIDI 25) supporting both directions on the same string (40–320 ms in the panel). Legacy MIDI notes 14–18 and 120 map to the same mode; automatic slide-in, release slide-out, and arrival re-picking have been removed.
-- **Hold Legato Keys**: Hold **C0 (MIDI 12)** for temporary hammer-on/pull-off or **C#0 (MIDI 13)** for temporary legato slide (velocity controls speed), restoring your base mode on release (last pressed wins if both are held; in Strum mode they continue triggering 4–1 downstrokes/upstrokes).
-- **Customizable Keyswitch Map**: Added **KEYSWITCH MAP** and **STRUM MODE KEYSWITCHES** in **SETTINGS**, preserving factory defaults for articulation, legato, **string selection/locking (29 Auto / 30–35 Strings 6–1)**, and strum triggers while allowing remapping below C2 or above C7 (or **Unassigned**). Selecting an already-assigned note swaps bindings automatically. Includes **Reset Keyswitches** and saves with host projects.
-- **Refined UI Layout**: Streamlined top bar into **PLAYER** and **SETTINGS**, keeping the main fretboard focused while moving articulation, legato, pickup, and strum controls into **Playing controls** via the top-right gear button.
+- **Note names** follow the Kontakt octave convention and display middle C (MIDI 60) as C3. Playback pitch and MIDI note numbers are unchanged.
+- **Legato slides** retain more low-partial energy during travel, keeping the sustain clearer before arrival. Synthesized finger friction follows slide speed and velocity and is stronger on wound strings.
+- **Single-note picking** has a wider tonal range across MIDI velocities, affecting upper partials and the attack.
+- **Strumming** has a wider dynamic range. When chord and strum MIDI events arrive at the same sample, fretting updates before the stroke. Strum mode hides the string selection control and disables its keyswitches. Exiting restores the previous string selection, single-note articulation, and legato settings.
+- **Strings 4–1 strum triggers** once again default to C-1 and C#-1 (MIDI 12 and 13) for downstrokes and upstrokes. The same keys still hold hammer/pull or slide in single-note mode. If an existing project saved either strum action as unassigned, rebind it in the Keyswitch Map.
 
-### Download and install
+### Build and verification
 
-Choose an asset from the release attachments:
-
-| File | Use |
-| --- | --- |
-| `SONFORM-Facet-0.4.0-Windows-x64-Setup.exe` | Windows setup wizard with separate destination selection for VST3 and Standalone. |
-| `SONFORM-Facet-0.4.0-Windows-x64.zip` | Portable manual install. Extract and copy the full `SONFORM Facet.vst3` bundle or run the standalone EXE. |
-| `SHA256SUMS.txt` | Verify SHA-256 checksums for the installer and portable ZIP. |
-
-Both packages include corresponding source code and `LICENSE.md` under **WTdusk** publisher metadata (binaries are unsigned).
-
-### Compatibility and verification
-
-- Preserves project state compatibility and parameter backfilling from earlier releases, including Capo, Strum, MPE, and Keyswitch Map persistence.
-- The Windows x64 Release build and both checks (`facet_dsp` and `facet_editor`) passed.
+The Windows x64 Release build succeeded. Both `facet_dsp` and `facet_editor` checks passed. The installer contains the Facet source and `LICENSE.md`; publisher metadata is **WTdusk**. The binaries are unsigned.

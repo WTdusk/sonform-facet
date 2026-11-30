@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FretboardState.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <array>
@@ -15,7 +16,7 @@ struct FacetKeyswitchMap
                                    strumDownHigh, strumUpHigh};
     static constexpr Notes defaults{ -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 12, 13,
                                     -1, -1, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
-                                    -1, -1 };
+                                    12, 13 };
 
     static constexpr bool isAssignable(int note) noexcept
     {
@@ -28,14 +29,18 @@ struct FacetKeyswitchMap
             || action == strumDownHigh || action == strumUpHigh;
     }
 
+    static constexpr bool isActionEnabled(int action, bool strumming) noexcept
+    {
+        return strumming ? !isSingleNoteKeyswitch(action) : !isStrumAction(action);
+    }
+
     static int actionFor(const Notes& notes, int note, bool strumming) noexcept
     {
         if (!isAssignable(note)) return -1;
         for (size_t i = 0; i < notes.size(); ++i)
         {
             const int action = actions[i];
-            if (notes[i] == note && (!isStrumAction(action) || strumming)
-                && (!(action == 12 || action == 13) || !strumming))
+            if (notes[i] == note && isActionEnabled(action, strumming))
                 return action;
         }
         return -1;
@@ -62,7 +67,7 @@ struct FacetKeyswitchMap
         notes[index] = unassigned;
         if (note != unassigned)
         {
-            // An older map can share a note between a hold and a strum action.
+            // A hold and the matching strum action can share a note across modes.
             // Keep that other binding when editing one half of the pair.
             const int replacement = std::find(notes.begin(), notes.end(), previous) == notes.end()
                 ? previous : unassigned;

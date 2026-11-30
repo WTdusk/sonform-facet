@@ -83,6 +83,21 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
     // Remember note-on routing across remaps so the original hold receives its note-off.
     std::array<std::array<uint8_t, 128>, 16> activeKeyswitches{};
 
+    struct PendingStroke
+    {
+        int channel = 0;
+        int action = -1;
+        float velocity = 0.f;
+    } pendingStroke;
+
+    void flushStroke()
+    {
+        if (pendingStroke.action < 0) return;
+        const auto stroke = pendingStroke;
+        pendingStroke = {};
+        guitar.inputNote(stroke.channel, stroke.action, stroke.velocity, false);
+    }
+
     bool handleKeyswitch(const juce::MidiMessage& msg)
     {
         const int channel = msg.getChannel();
@@ -98,14 +113,17 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
         const int action = active == 0 ? FacetKeyswitchMap::actionFor(audioKeyswitches, msg.getNoteNumber(), guitar.isStrumming()) : active - 1;
         if (action < 0) return false;
         active = static_cast<uint8_t>(action + 1);
+        if (!FacetKeyswitchMap::isActionEnabled(action, guitar.isStrumming())) return true;
         if (mpeMode && (channel != 1 || (!isHoldLegatoKey(action) && (action < 23 || action > 28))))
             return true;
         if (action >= 29 && action <= 35)
             fretboardState.selectedString.store(action - 30, std::memory_order_relaxed);
         const int engineAction = action == FacetKeyswitchMap::strumDownHigh ? holdHammerKey
                                : action == FacetKeyswitchMap::strumUpHigh ? holdSlideKey : action;
-        if (FacetKeyswitchMap::isStrumAction(action) && !guitar.isStrumming()) return true;
-        if (mpeMode || isHoldLegatoKey(action)) guitar.on(channel, engineAction, msg.getFloatVelocity(), -1);
+        // Let chord events at the same sample update the fretting before the stroke.
+        if (FacetKeyswitchMap::isStrumAction(action))
+            pendingStroke = {channel, engineAction, msg.getFloatVelocity()};
+        else if (mpeMode || isHoldLegatoKey(action)) guitar.on(channel, engineAction, msg.getFloatVelocity(), -1);
         else guitar.inputNote(channel, engineAction, msg.getFloatVelocity(), guitarMode, lowStringFirst);
         return true;
     }
@@ -222,7 +240,10 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
                 }
                 case UiEvent::Kind::keyswitch:
                 {
-                    if (legatoForKey(ev.a) >= 2)
+                    if (!FacetKeyswitchMap::isActionEnabled(ev.a, guitar.isStrumming())) break;
+                    if (FacetKeyswitchMap::isStrumAction(ev.a))
+                        pendingStroke = {1, ev.a, ev.vel};
+                    else if (legatoForKey(ev.a) >= 2)
                     {
                         const float ms = slideTime->load(std::memory_order_relaxed);
                         guitar.setLegatoMode(legatoForKey(ev.a), ms);
@@ -236,6 +257,7 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
                 }
                 case UiEvent::Kind::panic:
                 {
+                    pendingStroke = {};
                     for (int ch = 1; ch <= inputChannelCount; ++ch)
                         guitar.silence(ch);
                     activeKeyswitches = {};
@@ -292,8 +314,13 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
         guitar_ui::GuitarModelInfo info;
         info.title = "SONFORM: Facet";
         info.subtitle = "MODAL BRIDGE ENGINE";
-        info.tuningLabel = "F2 A2 C3 G3 C4 E4";
-        for (int s = 0; s < 6; ++s) info.openMidi[static_cast<size_t>(s)] = FacetEngine::open[s];
+        juce::StringArray tuningNotes;
+        for (int s = 0; s < 6; ++s)
+        {
+            info.openMidi[static_cast<size_t>(s)] = FacetEngine::open[s];
+            tuningNotes.add(guitar_ui::noteName(FacetEngine::open[s]));
+        }
+        info.tuningLabel = tuningNotes.joinIntoString(" ");
         info.lowMidi = FacetEngine::open[0];
         info.highMidi = FacetEngine::open[5] + 24;
         return info;
@@ -400,6 +427,7 @@ public:
         smoothTone.setTargetValue(tonVal);
         smoothPickup.setTargetValue(pickupVal);
 
+        pendingStroke = {};
         drainUiEvents();
         screenMidi.clear();
         if (mpeMode && audio.getNumSamples() > 0)
@@ -417,6 +445,7 @@ public:
 
         auto render = [&](int end)
         {
+            if (end > cursor) flushStroke();
             for (; cursor < end; ++cursor)
             {
                 const double x = guitar.tick(smoothPickup.getNextValue());
@@ -547,6 +576,7 @@ public:
         }
         playScreenUntil(audio.getNumSamples());
         render(audio.getNumSamples());
+        flushStroke();
         if (ccTriggered) triggerAsyncUpdate();
         publishFretboardTelemetry(peak);
         midi.clear();
