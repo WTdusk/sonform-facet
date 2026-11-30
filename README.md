@@ -9,10 +9,6 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 
 [下载 0.4.0 Windows x64 安装包](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.0/SONFORM-Facet-0.4.0-Windows-x64-Setup.exe) · [发布页与便携 ZIP](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.0) · [版本说明](RELEASE.md) · [源码许可](LICENSE.md)
 
-<!-- TODO: 补充实机运行截图，例如：
-![SONFORM Facet 主界面，显示可演奏的六弦指板、奏法状态与 MIDI 键盘](docs/images/sonform-facet.png)
--->
-
 ## 安装与上手
 
 运行 Windows x64 安装包，勾选 **VST3**、**独立版**或两者，并分别指定安装目录。VST3 应安装到宿主会扫描的目录（例如 `C:\Program Files\Common Files\VST3`）。
@@ -23,7 +19,7 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 
 ## 界面与演奏
 
-![SONFORM Facet 演奏控制 / Playing controls](docs/images/sonform-facet-playing-controls.png)
+![SONFORM Facet 默认 PLAYER 演奏界面 / Default PLAYER view](docs/images/sonform-facet.png)
 
 界面分为 **PLAYER** 与 **SETTINGS** 两个主页面，点击 **PLAYER** 页右上角齿轮可进入演奏控制子页（**Playing controls**）：
 
