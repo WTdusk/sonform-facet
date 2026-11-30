@@ -2,7 +2,10 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "FretboardState.h"
 #include "FacetEditor.h"
+#include "FacetLocalisation.h"
 #include "FacetMpe.h"
+
+using facet::text::pick;
 
 class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater
 {
@@ -10,51 +13,65 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
     static juce::AudioProcessorValueTreeState::ParameterLayout parameters()
     {
         juce::AudioProcessorValueTreeState::ParameterLayout layout;
-        auto addF = [&](const char* id, const char* label, float lo, float hi, float initial)
+        auto addF = [&](const char* id, juce::String label, float lo, float hi, float initial)
         {
             layout.add(std::make_unique<juce::AudioParameterFloat>(
                 juce::ParameterID(id, 1), label, juce::NormalisableRange<float>(lo, hi), initial));
         };
-        auto addI = [&](const char* id, const char* label, int lo, int hi, int initial)
+        auto addI = [&](const char* id, juce::String label, int lo, int hi, int initial)
         {
             layout.add(std::make_unique<juce::AudioParameterInt>(
                 juce::ParameterID(id, 1), label, lo, hi, initial));
         };
 
-        addF("pickup", "Pickup selector", 0, 1, 0.f);
-        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("midiGuitar", 1), "MIDI Guitar", false));
-        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("lowFirst", 1), "MIDI Guitar Low String First", false));
-        addI("bendRange", "Pitch Bend Range (semitones)", 1, 24, 2);
-        addF("slideTime", "Slide duration ms", 40.f, 320.f, 140.f);
-        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("strum", 1), "Strum Mode", false));
-        addF("strumTime", "Strum duration ms", 10.f, 90.f, 32.f);
-        addF("mute", "Palm mute", 0, 1, 0.f);
-        addF("volume", "Guitar volume", 0, 1, .85f);
-        addF("tone", "Guitar tone", 0, 1, 1.f);
-        addI("handPos", "Fret hand position", 0, 20, 0);
-        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("capoOn", 1), "Capo", false));
-        addI("capoFret", "Capo fret", 1, 12, 2);
+        addF("pickup", pick("Pickup selector", "拾音器选择"), 0, 1, 0.f);
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("midiGuitar", 1),
+                                                             pick("MIDI Guitar", "MIDI 吉他模式"), false));
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("lowFirst", 1),
+                                                             pick("MIDI Guitar Low String First", "MIDI 吉他低音弦优先"), false));
+        addI("bendRange", pick("Pitch Bend Range (semitones)", "弯音范围（半音）"), 1, 24, 2);
+        addF("slideTime", pick("Slide duration ms", "滑音时长（毫秒）"), 40.f, 320.f, 140.f);
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("strum", 1),
+                                                             pick("Strum Mode", "扫弦模式"), false));
+        addF("strumTime", pick("Strum duration ms", "扫弦时长（毫秒）"), 10.f, 90.f, 32.f);
+        addF("mute", pick("Palm mute", "掌根闷音"), 0, 1, 0.f);
+        addF("volume", pick("Guitar volume", "吉他音量"), 0, 1, .85f);
+        addF("tone", pick("Guitar tone", "吉他音色"), 0, 1, 1.f);
+        addI("handPos", pick("Fret hand position", "左手把位"), 0, 20, 0);
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("capoOn", 1),
+                                                             pick("Capo", "变调夹"), false));
+        addI("capoFret", pick("Capo fret", "变调夹品位"), 1, 12, 2);
 
         for (int s = 0; s < 6; ++s)
         {
             const juce::String id = "tune" + juce::String(s);
-            const juce::String label = "String " + juce::String(6 - s) + " tuning";
+            const juce::String label = pick("String ", "第 ") + juce::String(6 - s)
+                                     + pick(" tuning", " 弦调音");
             layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID(id, 1), label, -5, 5, 0));
         }
 
         // Configurable MIDI CC assignments (0 = Off, 1..119 = CC number)
-        addI("ccHandPos", "CC Hand Position", 0, 119, 20);
-        addI("ccMute", "CC Palm Mute", 0, 119, 1);
-        addI("ccVolume", "CC Volume", 0, 119, 7);
-        addI("ccTone", "CC Tone", 0, 119, 74);
+        addI("ccHandPos", pick("CC Hand Position", "CC 把位"), 0, 119, 20);
+        addI("ccMute", pick("CC Palm Mute", "CC 掌根闷音"), 0, 119, 1);
+        addI("ccVolume", pick("CC Volume", "CC 音量"), 0, 119, 7);
+        addI("ccTone", pick("CC Tone", "CC 音色"), 0, 119, 74);
         layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("stringIntent", 1),
-            "Auto string intent", juce::StringArray{"Let ring", "Melody first"}, 0));
-        layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("strumRange", 1), "Strum strings",
-            juce::StringArray{"All strings", "Strings 6-4", "Strings 5-3", "Strings 4-2", "Strings 3-1",
-                              "Strings 6-3", "Strings 5-2", "Strings 4-1"}, 0));
+            pick("Auto string intent", "自动选弦倾向"),
+            juce::StringArray{pick("Let ring", "保持余音"), pick("Melody first", "旋律优先")}, 0));
+        layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("strumRange", 1),
+            pick("Strum strings", "扫弦范围"),
+            juce::StringArray{pick("All strings", "全部琴弦"),
+                              pick("Strings 6-4", "6-4 弦"),
+                              pick("Strings 5-3", "5-3 弦"),
+                              pick("Strings 4-2", "4-2 弦"),
+                              pick("Strings 3-1", "3-1 弦"),
+                              pick("Strings 6-3", "6-3 弦"),
+                              pick("Strings 5-2", "5-2 弦"),
+                              pick("Strings 4-1", "4-1 弦")}, 0));
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("mpe", 1), "MPE", false));
-        addI("mpeBendRange", "MPE Member Bend Range (semitones)", 1, 96, 48);
-        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("mpeByString", 1), "MPE Per String", false));
+        addI("mpeBendRange", pick("MPE Member Bend Range (semitones)", "MPE 成员通道弯音范围（半音）"), 1, 96, 48);
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID("mpeByString", 1),
+                                                             pick("MPE Per String", "MPE 每弦独立"), false));
         return layout;
     }
 

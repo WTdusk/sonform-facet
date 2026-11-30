@@ -31,6 +31,7 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 - **扫弦（Strum mode）**：在 **Playing controls → STRUM** 开启后，先按住和弦，再按 **A0（MIDI 21）** 下扫或 **A#0（MIDI 22）** 上扫（也可用界面 **Downstroke / Upstroke** 按钮）。支持 **10–90 ms** 扫弦时长（默认 32 ms）与局部弦区选择；通道 1 自动分弦，通道 2–7 可指定六弦至一弦。
 - **物理变调夹（Physical Capo）**：默认关闭且不在指板显示。点击顶栏 **Capo** 或在 **SETTINGS → 6-STRING TUNING** 开启后，可在 1–12 品间夹持并在指板上直接左右拖动。有效空弦音高、击勾/滑弦回落、扫弦、MPE 及屏幕键盘音域同步跟随。
 - **拾音器与音色**：在 **Playing controls** 可调 3 档拾音器混合（琴桥至琴颈）、掌根闷音与手位。
+- **参数名称语言**：宿主中显示的参数名称与插件面板文字都跟随系统语言——中文系统显示中文（如「弯音范围（半音）」「变调夹品位」「奏法与连奏」），英文系统保持英文。可用环境变量 `FACET_UI_LANG=zh` 或 `FACET_UI_LANG=en` 强制指定。品牌名（SONFORM / Facet）与键盘上的极简缩写（OF/HP/SU…）保持原样。
 
 ### 自定义键位（Keyswitch Map）
 
@@ -157,6 +158,8 @@ When distributing to other Macs, pass `CODESIGN_IDENTITY="Developer ID Applicati
 Without a paid Apple Developer Program membership the build can only be signed ad-hoc, `spctl` reports `rejected (no usable signature)`, and the recipient has to Control-click → Open the package once. `make-dmg.sh` bundles a Chinese install note that walks through it, and `package-mac.sh` refuses anything that is not a Developer ID Application certificate.
 
 UI faces are chosen per platform: Segoe UI / Segoe Script on Windows, Helvetica Neue / Snell Roundhand on macOS.
+
+Both the parameter names reported to the host and the panel text follow the system language: a Chinese system shows Chinese (for example 「弯音范围（半音）」, 「变调夹品位」, 「奏法与连奏」), an English one keeps English. Set `FACET_UI_LANG=zh` or `FACET_UI_LANG=en` to override. Brand marks (SONFORM / Facet) and the compact key abbreviations (OF/HP/SU…) stay as they are.
 
 ### Build & License
 

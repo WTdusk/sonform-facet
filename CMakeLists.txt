@@ -30,7 +30,7 @@ if(FACET_PLUGIN)
         BUNDLE_ID com.sonform.facet PLUGIN_MANUFACTURER_CODE Hpmd PLUGIN_CODE Tfac
         PRODUCT_NAME "SONFORM Facet" PLUGIN_NAME "SONFORM: Facet" FORMATS VST3 AU Standalone
         IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE COPY_PLUGIN_AFTER_BUILD FALSE)
-    target_sources(Facet PRIVATE Plugin.cpp FacetEditor.h FretboardState.h FacetMpe.h FacetKeyswitchMap.h)
+    target_sources(Facet PRIVATE Plugin.cpp FacetLocalisation.h FacetEditor.h FretboardState.h FacetMpe.h FacetKeyswitchMap.h)
     # Keep the existing standalone device and instrument settings file.
     target_compile_definitions(Facet_Standalone PRIVATE JUCE_STANDALONE_SETTINGS_NAME="SONFORM Telecaster FACGCE")
     target_compile_definitions(Facet PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
