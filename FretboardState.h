@@ -22,11 +22,14 @@ inline int legatoForKey(int note) noexcept
 
 inline constexpr int strumDownNote = 21;
 inline constexpr int strumUpNote = 22;
+inline constexpr int naturalHarmonicKey = 121;
+inline constexpr int artificialHarmonicKey = 122;
 
 inline constexpr bool isSingleNoteKeyswitch(int action) noexcept
 {
     return (action >= holdHammerKey && action <= 20) || (action >= 23 && action <= 25)
-        || (action >= 28 && action <= 35) || action == 120;
+        || (action >= 28 && action <= 35) || action == 120
+        || action == naturalHarmonicKey || action == artificialHarmonicKey;
 }
 
 // Internal string indices run from the lowest string (0) to the highest (5).
@@ -44,6 +47,7 @@ struct FretboardStringView
     float bendSemitones = 0.f;
     float slideProgress = 0.f;
     uint32_t pressedMask = 0;
+    int harmonicOrder = 1;
 };
 
 struct FretboardSnapshot
@@ -51,7 +55,7 @@ struct FretboardSnapshot
     std::array<FretboardStringView, 6> strings{};
     std::array<int, 6> openMidi{};
     int selectedString = -1;
-    int articulation = 0; // 0: hostControl, 1: sustain, 2: palmMute, 3: tapping
+    int articulation = 0; // 0: hostControl, 1: sustain, 2: palmMute, 3: tapping, 4: naturalHarmonic, 5: artificialHarmonic
     int legatoMode = 1;   // 0: off, 1: hammerPull, 2: slide
     int baseLegatoMode = 1;
     int heldLegatoKey = -1;
@@ -77,6 +81,7 @@ struct AtomicFretboardState
         std::atomic<float> bendSemitones{0.f};
         std::atomic<float> slideProgress{0.f};
         std::atomic<uint32_t> pressedMask{0};
+        std::atomic<int> harmonicOrder{1};
     };
 
     std::array<AtomicString, 6> strings{};
@@ -106,6 +111,7 @@ struct AtomicFretboardState
         dst.bendSemitones.store(view.bendSemitones, std::memory_order_relaxed);
         dst.slideProgress.store(view.slideProgress, std::memory_order_relaxed);
         dst.pressedMask.store(view.pressedMask, std::memory_order_relaxed);
+        dst.harmonicOrder.store(view.harmonicOrder, std::memory_order_relaxed);
     }
 
     FretboardSnapshot load() const noexcept
@@ -121,6 +127,7 @@ struct AtomicFretboardState
             snap.strings[i].bendSemitones = src.bendSemitones.load(std::memory_order_relaxed);
             snap.strings[i].slideProgress = src.slideProgress.load(std::memory_order_relaxed);
             snap.strings[i].pressedMask = src.pressedMask.load(std::memory_order_relaxed);
+            snap.strings[i].harmonicOrder = src.harmonicOrder.load(std::memory_order_relaxed);
             snap.openMidi[i] = openMidi[i].load(std::memory_order_relaxed);
         }
         snap.selectedString = selectedString.load(std::memory_order_relaxed);

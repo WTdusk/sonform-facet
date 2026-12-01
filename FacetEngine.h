@@ -23,8 +23,30 @@ public:
         float timbre = 0;
     };
 
+    static constexpr int naturalHarmonicOrder(int relFret) noexcept
+    {
+        switch (relFret)
+        {
+            case 12: return 2;
+            case 7:
+            case 19: return 3;
+            case 5:
+            case 24: return 4;
+            case 4:
+            case 9:
+            case 16: return 5;
+            case 3:  return 6;
+            default: return 0;
+        }
+    }
+
+    static constexpr int artificialHarmonicOrder(float velocity) noexcept
+    {
+        return velocity < .50f ? 2 : velocity < .75f ? 3 : velocity < .92f ? 4 : 5;
+    }
+
 private:
-    enum class Articulation { hostControl, sustain, palmMute, tapping };
+    enum class Articulation { hostControl, sustain, palmMute, tapping, naturalHarmonic, artificialHarmonic };
     enum class LegatoMode { off, hammerPull, slide };
     struct FretResponse { double brightness, lateLevel, hammer, pull; };
     // Relative fret response in dB; zero entries leave the base response unchanged.
@@ -74,6 +96,7 @@ private:
         Expression expression;
         double timbre = 0;
         Articulation articulation = Articulation::hostControl;
+        int harmonicOrder = 1;
         std::array<float, 25> pressed{}; // Per-fret velocities on a dedicated string channel.
         double envelope = 0;
         int remaining = 0, age = 0, segment = 0, boundary = 0;
@@ -150,6 +173,14 @@ private:
     Articulation effectiveArticulation() const noexcept
     {
         return strumEnabled ? strumArticulation : selected;
+    }
+
+    bool isPlayableFret(int fret, Articulation articulation) const noexcept
+    {
+        if (fret < capoFret || fret > 24) return false;
+        if (articulation == Articulation::naturalHarmonic)
+            return naturalHarmonicOrder(fret - capoFret) > 0;
+        return true;
     }
 
     int fretCost(int fret) const noexcept
@@ -245,8 +276,9 @@ private:
 
     void tune(Voice& v)
     {
-        for (auto& mode : v.modes)
+        for (size_t h = 0; h < v.modes.size(); ++h)
         {
+            auto& mode = v.modes[h];
             const double hz = mode.frequency * bendFor(v);
             // Bridge contact leaves a pitched thump after the bright pick transient.
             double damping = mode.decay;
@@ -254,6 +286,17 @@ private:
             if (v.slideLength > 0 && hz < 1400.)
                 damping *= 1. - .80 * std::clamp((1400. - hz) / 900., 0., 1.)
                                       * std::min(1., v.slideAge / (.050 * rate));
+            if (v.harmonicOrder > 1)
+            {
+                const double node = std::sin(3.141592653589793 * static_cast<double>(h + 1) / v.harmonicOrder);
+                if ((h + 1) % v.harmonicOrder != 0)
+                    damping += node * node * ((v.articulation == Articulation::artificialHarmonic ? 34. : 28.) + .028 * hz);
+                else
+                    // Flesh at the node has a finite width: it absorbs the upper partials of
+                    // the harmonic itself, so the tone collapses towards its lowest mode.
+                    damping += (v.articulation == Articulation::artificialHarmonic ? 3.0 : 2.0)
+                               * (static_cast<double>(h + 1) / v.harmonicOrder - 1);
+            }
             if (v.articulation == Articulation::palmMute)
                 damping += 16 + .035 * hz;
             else if (v.articulation == Articulation::hostControl)
@@ -322,6 +365,9 @@ private:
     {
         v.articulation = selected;
         const bool tapping = selected == Articulation::tapping;
+        const bool artHarm = selected == Articulation::artificialHarmonic;
+        if (!artHarm) v.harmonicOrder = 1;
+        else if (v.harmonicOrder <= 1) v.harmonicOrder = artificialHarmonicOrder(velocity);
         const int baseOpen = openMidi[static_cast<size_t>(string)];
         const int minPlayable = baseOpen + capoFret;
         const int playedFret = note - baseOpen;
@@ -378,6 +424,7 @@ private:
         }
         v.slideLength = 0;
         v.slideFromNote = -1;
+        if (artHarm) v.harmonicOrder = artificialHarmonicOrder(velocity);
         const bool hammer = note > v.note;
         const int distance = std::abs(note - v.note);
         const int fret = std::clamp(note - baseOpen, 0, 5);
@@ -423,7 +470,9 @@ private:
             mode.wave += (h >= 3 ? excitationGain : 1.) * fit.amplitude * velocity * (hammer && tapping ? tapProfile(h, velocity) : profile);
             const double power = std::norm(mode.wave);
             const double upperMix = std::clamp((harmonic - 2.0) / 3.0, 0.0, 1.0);
-            const double fingerGain = (1 - upperMix * fingerDamping) * (h >= 3 ? upperGain : 1.);
+            double fingerGain = (1 - upperMix * fingerDamping) * (h >= 3 ? upperGain : 1.);
+            if (v.harmonicOrder > 1 && (h + 1) % v.harmonicOrder != 0)
+                fingerGain *= artHarm ? .08 : .05;
             mode.wave *= fingerGain;
             energyBefore += power;
             energyAfter += power * fingerGain * fingerGain;
@@ -435,7 +484,7 @@ private:
             mode.attackDelta = hammer ? .07 + .04 * high
                                       : .08 + releaseAccent * (2.35 + 13.0 * upperMix);
         }
-        if (energyAfter > 0)
+        if (energyAfter > 0 && v.harmonicOrder == 1)
         {
             const double gain = std::sqrt(energyBefore / energyAfter);
             for (auto& mode : v.modes) mode.wave *= gain;
@@ -562,6 +611,7 @@ public:
         if (v.note < 0) return out;
         out.activeFret = std::clamp(v.note - baseOpen, 0, 24);
         out.held = v.held;
+        out.harmonicOrder = v.harmonicOrder;
         if (v.held) out.pressedMask |= (1u << static_cast<unsigned>(out.activeFret));
         out.level = std::clamp(static_cast<float>(std::abs(v.lastSignal) * 2.8 + (v.held ? 0.16 : 0.0) * v.envelope), 0.f, 1.f);
         out.bendSemitones = static_cast<float>(12.0 * std::log2(bendFor(v)));
@@ -643,7 +693,7 @@ public:
         {
             if (target >= 0 && s != target) continue;
             const int fret = note - openMidi[s];
-            if (fret < capoFret || fret > 24) continue;
+            if (!isPlayableFret(fret, effectiveArticulation())) continue;
             const auto& v = voices[s];
             const bool retrigger = v.expressive && v.held && v.channel == channel && v.note == note;
             const int score = fretCost(fret) + (retrigger ? -256 : v.held && v.note >= 0 ? 128 : 0);
@@ -727,10 +777,13 @@ public:
             else if (note >= baseOpen + capoFret && note <= baseOpen + 24) v.pressed[note - baseOpen] = 0;
             if (note >= 0 && note != v.note) continue;
             bool returnedToHeldFret = false;
-            if (note >= 0 && v.dedicated && v.held && (effectiveLegato() != LegatoMode::off || v.transitionChannel == channel))
+            if (note >= 0 && v.dedicated && v.held
+                && selected != Articulation::naturalHarmonic
+                && v.articulation != Articulation::naturalHarmonic
+                && (effectiveLegato() != LegatoMode::off || v.transitionChannel == channel))
             {
                 for (int fret = 24; fret >= capoFret; --fret)
-                    if (v.pressed[fret] > 0)
+                    if (v.pressed[fret] > 0 && isPlayableFret(fret, effectiveArticulation()))
                     {
                         changeFret(v, s, baseOpen + fret, baseOpen + fret < note ? lift : v.pressed[fret]);
                         returnedToHeldFret = true;
@@ -765,7 +818,9 @@ public:
         chord = {};
         stroke = {};
         if (enabled)
-            strumArticulation = selected == Articulation::tapping ? Articulation::sustain : selected;
+            strumArticulation = (selected == Articulation::tapping
+                || selected == Articulation::naturalHarmonic
+                || selected == Articulation::artificialHarmonic) ? Articulation::sustain : selected;
         strumEnabled = enabled;
     }
     bool isStrumming() const noexcept { return strumEnabled; }
@@ -791,7 +846,9 @@ public:
                 chord[channel - 1][note] = velocity;
             return -1;
         }
-        if (midiGuitar && channel > 6 && (!interpretKeyswitch || (note > 35 && legatoForKey(note) < 0))) return -1;
+        if (midiGuitar && channel > 6 && (!interpretKeyswitch
+            || (note > 35 && legatoForKey(note) < 0 && note != naturalHarmonicKey && note != artificialHarmonicKey)))
+            return -1;
         const int legacyString = channel >= 2 && channel <= 7 ? channel - 2 : -1;
         const int target = midiGuitar ? midiGuitarString(channel, lowStringFirst) : lockedString >= 0 ? lockedString : legacyString;
         if (interpretKeyswitch && (note == 19 || note == 20))
@@ -827,11 +884,15 @@ public:
             return -1;
         }
         // Global latching keyswitches, below the playable range.
-        if (interpretKeyswitch && note >= 26 && note <= 28)
+        if (interpretKeyswitch && ((note >= 26 && note <= 28)
+            || note == naturalHarmonicKey || note == artificialHarmonicKey))
         {
-            constexpr Articulation techniques[] = {Articulation::sustain, Articulation::palmMute, Articulation::tapping};
             auto& articulation = strumEnabled ? strumArticulation : selected;
-            articulation = techniques[note - 26];
+            articulation = note == 26 ? Articulation::sustain
+                         : note == 27 ? Articulation::palmMute
+                         : note == 28 ? Articulation::tapping
+                         : note == naturalHarmonicKey ? Articulation::naturalHarmonic
+                         : Articulation::artificialHarmonic;
             return -1;
         }
         if (const int mode = legatoForKey(note); interpretKeyswitch && mode >= 0)
@@ -856,7 +917,7 @@ public:
             // Channels 2..7 explicitly address strings 6..1.
             if (target >= 0 && s != target) continue;
             int fret = note - openMidi[static_cast<size_t>(s)];
-            if (fret < capoFret || fret > 24) continue;
+            if (!isPlayableFret(fret, effectiveArticulation())) continue;
             const auto& v = voices[s];
             int score = fretCost(fret);
             if (v.held && v.note >= 0) score += 64;
@@ -873,7 +934,9 @@ public:
         v.dedicated = dedicated;
         if (!continuing) v.pressed.fill(0);
         if (dedicated) v.pressed[note - baseOpen] = velocity;
-        const bool canConnect = activeLegato != LegatoMode::off || v.transitionChannel == channel;
+        const bool canConnect = selected != Articulation::naturalHarmonic
+            && v.articulation != Articulation::naturalHarmonic
+            && (activeLegato != LegatoMode::off || v.transitionChannel == channel);
         if (continuing && selected == Articulation::tapping && canConnect && note < v.note)
             return best; // The lower finger prepares the return note beneath the tapped fret.
         if (continuing && v.note != note && canConnect)
@@ -912,8 +975,14 @@ private:
         v.envelope = 1;
         v.remaining = static_cast<int>(rate * 20);
         const int playedFret = note - openMidi[string];
-        const int fret = std::min(playedFret, 5);
-        const double upperGain = std::pow(10., response[string].brightness * fittedDistance(playedFret) / 20.);
+        const bool natHarm = articulation == Articulation::naturalHarmonic;
+        const bool artHarm = articulation == Articulation::artificialHarmonic;
+        v.harmonicOrder = natHarm ? std::max(1, naturalHarmonicOrder(playedFret - capoFret))
+                        : artHarm ? artificialHarmonicOrder(velocity) : 1;
+        const int basisPlayedFret = natHarm ? capoFret : playedFret;
+        const int fret = std::min(basisPlayedFret, 5);
+        const int basisNote = natHarm ? openMidi[string] + capoFret : note;
+        const double upperGain = std::pow(10., response[string].brightness * fittedDistance(basisPlayedFret) / 20.);
         const auto& attack = facetAttacks[string][fret][v.nextPluck++ % 4];
         v.attackMix = 1;
         v.attackFall = attackDecay;
@@ -928,15 +997,17 @@ private:
         v.gains = facetEnvelopeGains[string][fret];
         v.sustainGain = 1;
         v.gainStep = 0;
-        double fundamental = 440 * std::exp2((note - 69) / 12.0);
+        double fundamental = 440 * std::exp2((basisNote - 69) / 12.0);
         // The fitted spectral curve is calibrated for normalized MIDI velocity.
         const double logVelocity = std::log(std::clamp(velocity, .2f, 1.f));
         const bool tapping = articulation == Articulation::tapping;
         // Preserve the fitted tone around medium picking and widen the colour range
         // on either side. A gradual harmonic tilt keeps adjacent velocities continuous.
         const double pickColour = strumEnabled ? 0. : std::clamp(velocity, 0.f, 1.f) - .65;
-        if (tapping)
+        if (tapping || v.harmonicOrder > 1)
         {
+            // The recorded per-partial onset contours describe that particular note, including
+            // its weak partials. A harmonic selects other partials, so it must not inherit them.
             v.boundary = v.contourBoundary = -1;
             v.contourGain.fill(1);
         }
@@ -947,8 +1018,8 @@ private:
             auto& mode = v.modes[h];
             mode.slideColour = 1;
             mode.frequency = fundamental * (h + 1) * (1 + fit.stretch);
-            mode.decay = fretDecay(fit.decay, string, playedFret);
-            mode.neckDelta = neckWeights[string][playedFret][h];
+            mode.decay = fretDecay(fit.decay, string, basisPlayedFret);
+            mode.neckDelta = neckWeights[string][basisPlayedFret][h];
             if (tapping)
             {
                 mode.wave = fit.amplitude * velocity * tapProfile(h, velocity);
@@ -963,13 +1034,35 @@ private:
             shapedPower += amplitude * amplitude;
             mode.wave = std::polar(amplitude, attack[h].phase * .0001);
             mode.attackDelta = attack[h].gainDelta * .0001 + .4 * pickColour * highPartial;
+            if (v.harmonicOrder > 1 && (h + 1) % v.harmonicOrder != 0)
+            {
+                // A harmonic is an ordinary pluck with a finger resting on a node. Modes that
+                // move at that node are absorbed straight away and leave only a contact thud.
+                mode.wave *= artHarm ? .04 : .03;
+            }
+            else if (v.harmonicOrder > 1)
+            {
+                // The surviving modes ring with the plucked decay, but the deep comb nulls of
+                // the source recording belong to its picking position, not to the harmonic.
+                // Follow a smooth overtone roll-off with a little of the measured colour left
+                // in, and keep the note quiet instead of normalising its energy back up.
+                const int k = (h + 1) / v.harmonicOrder;
+                const double roll = 1. / (1. + (artHarm ? 1.15 : .85) * (k - 1));
+                const double smoothed = facetModes[string][fret][0].amplitude
+                    * std::exp(facetVelocitySlopes[string][0] * logVelocity) * roll;
+                mode.wave = std::polar((.70 * smoothed + .30 * amplitude) * (artHarm ? .50 : .55),
+                                       attack[h].phase * .0001);
+            }
         }
         // MIDI velocity sets excitation energy independently of its spectral shape.
-        if (!tapping)
+        // Harmonics get no make-up gain: absorbing the non-nodal modes is what makes them quiet.
+        if (!tapping && v.harmonicOrder == 1 && shapedPower > 0)
         {
             const double level = velocity * std::sqrt(referencePower / shapedPower);
             for (auto& mode : v.modes) mode.wave *= level;
         }
+        else if (v.harmonicOrder > 1)
+            for (auto& mode : v.modes) mode.wave *= velocity;
         tune(v);
     }
 

@@ -23,7 +23,7 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 
 界面分为 **PLAYER** 与 **SETTINGS** 两个主页面，点击 **PLAYER** 页右上角齿轮可进入演奏控制子页（**Playing controls**）：
 
-- **延音、闷音与点弦**：在 **Playing controls → ARTICULATION & LEGATO** 选择，或发送默认键位 **MIDI 26（Sustain）**、**27（Palm mute）**、**28（Tapping）**。切换从下一次拨弦或同弦换品生效，已响起的长音继续保留。点弦力度控制指尖敲击强弱与高次泛音，在专用弦通道按住低音再反复按下、松开高音即可点弦与勾回。
+- **延音、闷音、点弦与泛音**：在 **Playing controls → ARTICULATION & LEGATO** 选择，或发送默认键位 **MIDI 26（Sustain）**、**27（Palm mute）**、**28（Tapping）**、**17（F-1，Natural harmonic 自然泛音）**、**18（F#-1，Artificial harmonic 人工泛音）**。切换从下一次拨弦或同弦换品生效，已响起的长音继续保留。点弦力度控制指尖敲击强弱与高次泛音，在专用弦通道按住低音再反复按下、松开高音即可点弦与勾回。**自然泛音**仅在有效自然泛音节点品位（相对空弦或变调夹的 3、4、5、7、9、12、16、19、24 品，对应第 2–6 谐波）触发；**人工泛音**可在任意品位触发，并按按键力度自动选择第 2、3、4、5 级泛音（+12、+19、+24、+28 半音）。
 - **品丝建模与滑弦音色**：Facet 对品丝与弦的物理接触进行了独立建模——不同品位会按实际有效弦长与品位响应改变高频亮度、后期衰减与击勾电平；连奏滑弦（**Legato slide**，默认 **MIDI 25**，面板可调 **40–320 ms**，通过 MIDI 25 或 C#-1 触发时力度越大滑动越快）会沿用起始拨弦的余振，在过品时根据当前弦余振与滑移速度触发**品冠接触瞬态**（上滑截断旧弦段与下滑露出新品冠的支撑切换响应，及短暂的接触阻尼），并结合各弦上下滑的频谱倾斜与光面弦滑动接触泛音抑制，抵达目标品后自然衰减。旧工程 MIDI 14–18 和 120 均映射至同一连奏滑弦模式。
 - **同弦击弦与勾弦**：在通道 2–7 指定一根弦并重叠两个不同音高，上行触发击弦，下行触发勾弦；松开高音回落低音时支持 MIDI Note Off 力度（未提供时按高音按键力度的 45% 估算）。
 - **临时连奏键**：按住 **C-1（MIDI 12）** 临时使用击勾弦，按住 **C#-1（MIDI 13）** 临时使用连奏滑弦，松开后恢复原模式；两键同时按住时最后按下的键优先。扫弦模式开启时，C-1 / C#-1 继续用于触发 4–1 弦的下扫 / 上扫。
@@ -43,6 +43,7 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 | 默认 MIDI 音符号（C3 = 60） | 功能 |
 | --- | --- |
 | **12 / 13**（C-1 / C#-1） | 按住临时切换击勾弦 / 滑弦（扫弦模式下触发 4–1 弦下扫 / 上扫） |
+| **17 / 18**（F-1 / F#-1） | 切换奏法：自然泛音 / 人工泛音（力度选择泛音级数） |
 | **21 / 22**（A-1 / A#-1） | 按所选弦区下扫 / 上扫（扫弦模式） |
 | **23 / 24 / 25**（B-1 / C0 / C#0） | 切换连奏：关闭 / 击勾弦 / 连奏滑弦 |
 | **26 / 27 / 28**（D0 / D#0 / E0） | 切换奏法：延音 / 掌根闷音 / 点弦 |
@@ -102,7 +103,7 @@ Note names follow the Kontakt octave convention (middle C is C3, MIDI 60).
 
 The UI is organized into **PLAYER** and **SETTINGS**, with a gear button on the **PLAYER** view opening **Playing controls**:
 
-- **Articulations**: Switch between **Sustain** (MIDI 26), **Palm mute** (MIDI 27), and **Tapping** (MIDI 28). Changes apply to the next pluck or fret change while ringing notes continue naturally.
+- **Articulations**: Switch between **Sustain** (MIDI 26), **Palm mute** (MIDI 27), **Tapping** (MIDI 28), **Natural harmonic** (MIDI 17 / F-1), and **Artificial harmonic** (MIDI 18 / F#-1). Changes apply to the next pluck or fret change while ringing notes continue naturally. **Natural harmonics** trigger only on physical harmonic node frets (`3, 4, 5, 7, 9, 12, 16, 19, 24` relative to open string or capo, corresponding to partials 2–6); **Artificial harmonics** work on any fret and select the 2nd, 3rd, 4th, or 5th harmonic (+12, +19, +24, or +28 semitones) according to velocity.
 - **Fret Modeling & Slide Tone**: Facet models per-fret acoustic response (brightness, late decay, and hammer/pull levels) alongside physical fret-crown contact during slides. **Legato slide** (default MIDI 25, 40–320 ms in the panel; velocity controls speed via MIDI 25 or C#-1) carries the initial pluck’s vibration through the shift, exciting dynamic fret-contact transients when crossing crowns (both upward interception and downward release onto newly exposed crowns, with brief contact damping), combined with per-string directional spectral tilt and plain-string partial damping. Legacy MIDI notes 14–18 and 120 map to the same mode.
 - **Hold Legato Keys**: Hold **C-1 (MIDI 12)** for temporary hammer-on/pull-off or **C#-1 (MIDI 13)** for temporary legato slide (last pressed wins; releasing restores your base mode). In Strum mode, C-1 and C#-1 trigger 4–1 downstrokes and upstrokes.
 - **String Selection & Keyswitch Map**: Default keyswitches include **29 (F0)** for automatic string selection and **30–35 (F#0–B0)** to lock strings 6–1. In **SETTINGS → KEYSWITCH MAP**, you can remap any articulation, legato, string-lock, or strum action to notes below C1 or above C6 (or set **Unassigned**). Assigning an occupied note swaps bindings, **Reset Keyswitches** restores defaults, and mappings save with your project.
