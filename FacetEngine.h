@@ -289,7 +289,13 @@ private:
             if (v.harmonicOrder > 1)
             {
                 const double node = std::sin(3.141592653589793 * static_cast<double>(h + 1) / v.harmonicOrder);
-                damping += node * node * ((v.articulation == Articulation::artificialHarmonic ? 34. : 28.) + .028 * hz);
+                if ((h + 1) % v.harmonicOrder != 0)
+                    damping += node * node * ((v.articulation == Articulation::artificialHarmonic ? 34. : 28.) + .028 * hz);
+                else
+                    // Flesh at the node has a finite width: it absorbs the upper partials of
+                    // the harmonic itself, so the tone collapses towards its lowest mode.
+                    damping += (v.articulation == Articulation::artificialHarmonic ? 3.0 : 2.0)
+                               * (static_cast<double>(h + 1) / v.harmonicOrder - 1);
             }
             if (v.articulation == Articulation::palmMute)
                 damping += 16 + .035 * hz;
@@ -394,10 +400,7 @@ private:
                 mode.slideStart = mode.frequency;
                 const auto& target = facetModes[string][fret][h];
                 mode.slideTarget = fundamental * (h + 1) * (1 + target.stretch);
-                const double baseDecay = (v.harmonicOrder > 1 && (h + 1) % v.harmonicOrder == 0)
-                    ? .60 * facetModes[string][fret][(h + 1) / v.harmonicOrder - 1].decay + .40 * target.decay
-                    : target.decay;
-                mode.decay = fretDecay(baseDecay, string, playedFret);
+                mode.decay = fretDecay(target.decay, string, playedFret);
             }
             // An interrupted gesture starts at the current contact, including mid-transfer.
             v.rubStrength = (string < 3 ? .033 : .009) * std::clamp(double(velocity), 0., 1.);
@@ -469,22 +472,19 @@ private:
             const double upperMix = std::clamp((harmonic - 2.0) / 3.0, 0.0, 1.0);
             double fingerGain = (1 - upperMix * fingerDamping) * (h >= 3 ? upperGain : 1.);
             if (v.harmonicOrder > 1 && (h + 1) % v.harmonicOrder != 0)
-                fingerGain *= .08;
+                fingerGain *= artHarm ? .08 : .05;
             mode.wave *= fingerGain;
             energyBefore += power;
             energyAfter += power * fingerGain * fingerGain;
             mode.frequency = fundamental * harmonic * (1 + fit.stretch);
-            const double baseDecay = (v.harmonicOrder > 1 && (h + 1) % v.harmonicOrder == 0)
-                ? .60 * facetModes[string][fret][(h + 1) / v.harmonicOrder - 1].decay + .40 * fit.decay
-                : fit.decay;
-            mode.decay = fretDecay(baseDecay, string, playedFret);
+            mode.decay = fretDecay(fit.decay, string, playedFret);
             // Finger release can give the upper partials a brief accent before
             // the softer sustained spectrum emerges. Scale it with the release.
             const double high = std::clamp((mode.frequency - 1200) / 2400, 0.0, 1.0);
             mode.attackDelta = hammer ? .07 + .04 * high
                                       : .08 + releaseAccent * (2.35 + 13.0 * upperMix);
         }
-        if (energyAfter > 0)
+        if (energyAfter > 0 && v.harmonicOrder == 1)
         {
             const double gain = std::sqrt(energyBefore / energyAfter);
             for (auto& mode : v.modes) mode.wave *= gain;
@@ -1006,6 +1006,8 @@ private:
         const double pickColour = strumEnabled ? 0. : std::clamp(velocity, 0.f, 1.f) - .65;
         if (tapping || v.harmonicOrder > 1)
         {
+            // The recorded per-partial onset contours describe that particular note, including
+            // its weak partials. A harmonic selects other partials, so it must not inherit them.
             v.boundary = v.contourBoundary = -1;
             v.contourGain.fill(1);
         }
@@ -1018,36 +1020,6 @@ private:
             mode.frequency = fundamental * (h + 1) * (1 + fit.stretch);
             mode.decay = fretDecay(fit.decay, string, basisPlayedFret);
             mode.neckDelta = neckWeights[string][basisPlayedFret][h];
-            if (v.harmonicOrder > 1)
-            {
-                const int partial = h + 1;
-                if (partial % v.harmonicOrder == 0)
-                {
-                    const int subIndex = partial / v.harmonicOrder - 1;
-                    const auto& baseFit = facetModes[string][fret][subIndex];
-                    const double orderRoll = artHarm
-                        ? 1. / (1. + (.28 - .14 * std::clamp(double(velocity), 0., 1.)) * subIndex)
-                        : 1. / (1. + .55 * subIndex);
-                    const double amplitude = ((h >= 3 ? upperGain : 1.) * (.65 * baseFit.amplitude + .35 * fit.amplitude))
-                        * orderRoll;
-                    mode.decay = fretDecay(.60 * baseFit.decay + .40 * fit.decay, string, basisPlayedFret);
-                    mode.neckDelta = std::max(-.65, neckWeights[string][basisPlayedFret][h]);
-                    referencePower += baseFit.amplitude * baseFit.amplitude;
-                    shapedPower += amplitude * amplitude;
-                    mode.wave = std::polar(amplitude, attack[h].phase * .0001);
-                    mode.attackDelta = artHarm ? .18 / (1. + .35 * subIndex) : .06 / (1. + .5 * subIndex);
-                }
-                else
-                {
-                    const double node = std::sin(3.141592653589793 * partial / v.harmonicOrder);
-                    const double transient = (artHarm ? .08 : .045) * (1. - .55 * node * node);
-                    const double amplitude = fit.amplitude * transient;
-                    shapedPower += amplitude * amplitude;
-                    mode.wave = std::polar(amplitude, attack[h].phase * .0001);
-                    mode.attackDelta = artHarm ? .25 : .10;
-                }
-                continue;
-            }
             if (tapping)
             {
                 mode.wave = fit.amplitude * velocity * tapProfile(h, velocity);
@@ -1062,15 +1034,35 @@ private:
             shapedPower += amplitude * amplitude;
             mode.wave = std::polar(amplitude, attack[h].phase * .0001);
             mode.attackDelta = attack[h].gainDelta * .0001 + .4 * pickColour * highPartial;
+            if (v.harmonicOrder > 1 && (h + 1) % v.harmonicOrder != 0)
+            {
+                // A harmonic is an ordinary pluck with a finger resting on a node. Modes that
+                // move at that node are absorbed straight away and leave only a contact thud.
+                mode.wave *= artHarm ? .04 : .03;
+            }
+            else if (v.harmonicOrder > 1)
+            {
+                // The surviving modes ring with the plucked decay, but the deep comb nulls of
+                // the source recording belong to its picking position, not to the harmonic.
+                // Follow a smooth overtone roll-off with a little of the measured colour left
+                // in, and keep the note quiet instead of normalising its energy back up.
+                const int k = (h + 1) / v.harmonicOrder;
+                const double roll = 1. / (1. + (artHarm ? 1.15 : .85) * (k - 1));
+                const double smoothed = facetModes[string][fret][0].amplitude
+                    * std::exp(facetVelocitySlopes[string][0] * logVelocity) * roll;
+                mode.wave = std::polar((.70 * smoothed + .30 * amplitude) * (artHarm ? .50 : .55),
+                                       attack[h].phase * .0001);
+            }
         }
         // MIDI velocity sets excitation energy independently of its spectral shape.
-        if (!tapping && shapedPower > 0)
+        // Harmonics get no make-up gain: absorbing the non-nodal modes is what makes them quiet.
+        if (!tapping && v.harmonicOrder == 1 && shapedPower > 0)
         {
-            const double headroom = v.harmonicOrder > 1
-                ? (artHarm ? .92 : .85) / (1. + .08 * (v.harmonicOrder - 2)) : 1.;
-            const double level = velocity * headroom * std::sqrt(referencePower / shapedPower);
+            const double level = velocity * std::sqrt(referencePower / shapedPower);
             for (auto& mode : v.modes) mode.wave *= level;
         }
+        else if (v.harmonicOrder > 1)
+            for (auto& mode : v.modes) mode.wave *= velocity;
         tune(v);
     }
 
