@@ -10,13 +10,13 @@ struct FacetKeyswitchMap
 {
     static constexpr int unassigned = -1;
     static constexpr int strumDownHigh = 36, strumUpHigh = 37;
-    using Notes = std::array<int, 33>;
+    using Notes = std::array<int, 35>;
     static constexpr Notes actions{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
                                    19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
-                                   strumDownHigh, strumUpHigh};
+                                   strumDownHigh, strumUpHigh, naturalHarmonicKey, artificialHarmonicKey};
     static constexpr Notes defaults{ -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 12, 13,
                                     -1, -1, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
-                                    12, 13 };
+                                    12, 13, 17, 18 };
 
     static constexpr bool isAssignable(int note) noexcept
     {
@@ -84,9 +84,11 @@ struct FacetKeyswitchMap
         auto restored = defaults;
         if (text.isEmpty()) return reset();
         const auto tokens = juce::StringArray::fromTokens(text, ",", "");
-        constexpr int legacyCount = 31;
-        const bool legacy = tokens.size() == legacyCount;
-        if (!legacy && tokens.size() != static_cast<int>(restored.size())) return reset();
+        constexpr int legacy31Count = 31;
+        constexpr int legacy33Count = 33;
+        const bool legacy31 = tokens.size() == legacy31Count;
+        const bool legacy33 = tokens.size() == legacy33Count;
+        if (!legacy31 && !legacy33 && tokens.size() != static_cast<int>(restored.size())) return reset();
         std::array<int, 128> seen{};
         seen.fill(-1);
         for (int i = 0; i < tokens.size(); ++i)
@@ -104,10 +106,16 @@ struct FacetKeyswitchMap
             }
             restored[static_cast<size_t>(i)] = note;
         }
-        if (legacy)
+        if (legacy31)
         {
             restored[31] = restored[12];
             restored[32] = restored[13];
+        }
+        if (legacy31 || legacy33)
+        {
+            for (size_t i = 33; i < restored.size(); ++i)
+                if (restored[i] != unassigned && seen[restored[i]] >= 0)
+                    restored[i] = unassigned;
         }
         replace(restored);
     }

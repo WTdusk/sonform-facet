@@ -114,7 +114,9 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
         if (action < 0) return false;
         active = static_cast<uint8_t>(action + 1);
         if (!FacetKeyswitchMap::isActionEnabled(action, guitar.isStrumming())) return true;
-        if (mpeMode && (channel != 1 || (!isHoldLegatoKey(action) && (action < 23 || action > 28))))
+        const bool isGlobalSwitch = (action >= 23 && action <= 28)
+            || action == naturalHarmonicKey || action == artificialHarmonicKey;
+        if (mpeMode && (channel != 1 || (!isHoldLegatoKey(action) && !isGlobalSwitch)))
             return true;
         if (action >= 29 && action <= 35)
             fretboardState.selectedString.store(action - 30, std::memory_order_relaxed);
@@ -220,15 +222,19 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
                 {
                     if (ev.a < 0 || ev.a >= 6 || ev.b < guitar.currentCapo() || ev.b > 24) break;
                     const int note = guitar.stringOpenMidi(ev.a) + ev.b;
+                    int played = -1;
                     if (mpeMode)
-                        guitar.on(FacetEngine::firstEditorChannel + ev.a, note, ev.vel, ev.a);
+                        played = guitar.on(FacetEngine::firstEditorChannel + ev.a, note, ev.vel, ev.a);
                     else if (guitar.isStrumming())
-                        guitar.inputNote(ev.a + 2, note, ev.vel, false);
+                        played = guitar.inputNote(ev.a + 2, note, ev.vel, false);
                     else
-                        guitar.on(ev.a + 2, note, ev.vel);
-                    fretboardState.lastString.store(ev.a, std::memory_order_relaxed);
-                    fretboardState.lastFret.store(ev.b, std::memory_order_relaxed);
-                    fretboardState.lastNote.store(note, std::memory_order_relaxed);
+                        played = guitar.on(ev.a + 2, note, ev.vel);
+                    if (played >= 0 || guitar.isStrumming())
+                    {
+                        fretboardState.lastString.store(ev.a, std::memory_order_relaxed);
+                        fretboardState.lastFret.store(ev.b, std::memory_order_relaxed);
+                        fretboardState.lastNote.store(note, std::memory_order_relaxed);
+                    }
                     break;
                 }
                 case UiEvent::Kind::fretRelease:

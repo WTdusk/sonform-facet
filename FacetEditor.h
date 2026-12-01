@@ -94,6 +94,8 @@ inline juce::String keyswitchFullName(int midiNote)
         case 26: return noteName(midiNote) + "  |  Articulation: Sustain";
         case 27: return noteName(midiNote) + "  |  Articulation: Palm Mute";
         case 28: return noteName(midiNote) + "  |  Articulation: Tapping";
+        case naturalHarmonicKey: return noteName(17) + "  |  Articulation: Natural Harmonic";
+        case artificialHarmonicKey: return noteName(18) + "  |  Articulation: Artificial Harmonic";
         default: return {};
     }
 }
@@ -465,13 +467,17 @@ private:
                 (midiNote == 25 && activeLegato == 2) ||
                 (midiNote == 26 && (activeArt == 1 || activeArt == 0)) ||
                 (midiNote == 27 && activeArt == 2) ||
-                (midiNote == 28 && activeArt == 3);
+                (midiNote == 28 && activeArt == 3) ||
+                (midiNote == naturalHarmonicKey && activeArt == 4) ||
+                (midiNote == artificialHarmonicKey && activeArt == 5);
 
             const juce::Colour c = (FacetKeyswitchMap::isStrumAction(midiNote) || (midiNote < 23 && !isLegatoSwitch)) ? juce::Colour(Palette::emerald)
                 : (midiNote == 23) ? juce::Colour(Palette::inkSecondary)
                 : (isLegatoSwitch ? juce::Colour(Palette::sky)
                 : (midiNote == 28 ? juce::Colour(Palette::emerald)
-                : (midiNote == 27 ? juce::Colour(Palette::rose) : juce::Colour(Palette::amber))));
+                : (midiNote == naturalHarmonicKey ? juce::Colour(Palette::sky)
+                : (midiNote == artificialHarmonicKey ? juce::Colour(Palette::rose)
+                : (midiNote == 27 ? juce::Colour(Palette::rose) : juce::Colour(Palette::amber))))));
 
             g.setColour(c.withAlpha(active ? 0.90f : 0.28f));
             g.fillRect(area.reduced(1.f, 0.f));
@@ -481,6 +487,8 @@ private:
             const auto* label = holdKey ? (midiNote == holdHammerKey ? "HP*" : "SL*")
                 : midiNote == FacetKeyswitchMap::strumDownHigh ? "DN"
                 : midiNote == FacetKeyswitchMap::strumUpHigh ? "UP"
+                : midiNote == naturalHarmonicKey ? "NH"
+                : midiNote == artificialHarmonicKey ? "AH"
                 : midiNote < 12 ? (midiNote % 2 == 0 ? "DN" : "UP")
                 : midiNote == 19 ? "HP" : midiNote == 20 ? "SL"
                 : labels[midiNote - strumDownNote];
@@ -1820,12 +1828,29 @@ private:
             juce::Colour dotColor = juce::Colour(Palette::amberBright);
             if (snapshot.articulation == 2) dotColor = juce::Colour(Palette::roseBright);
             else if (snapshot.articulation == 3) dotColor = juce::Colour(Palette::emeraldBright);
+            else if (snapshot.articulation == 4) dotColor = juce::Colour(Palette::skyBright);
+            else if (snapshot.articulation == 5) dotColor = juce::Colour(Palette::roseBright);
 
             const float r = 7.5f;
             g.setColour(dotColor.withAlpha(0.35f));
             g.fillEllipse(markerX - r * 1.48f, markerY - r * 1.48f, r * 2.96f, r * 2.96f);
 
-            if (sv.activeFret == capoFret)
+            if (sv.harmonicOrder > 1)
+            {
+                juce::Path diamond;
+                const float dr = r * 1.15f;
+                diamond.startNewSubPath(markerX, markerY - dr);
+                diamond.lineTo(markerX + dr, markerY);
+                diamond.lineTo(markerX, markerY + dr);
+                diamond.lineTo(markerX - dr, markerY);
+                diamond.closeSubPath();
+                g.setColour(dotColor);
+                g.fillPath(diamond);
+                g.setColour(juce::Colours::white.withAlpha(0.9f));
+                g.strokePath(diamond, juce::PathStrokeType(1.2f));
+                g.setColour(juce::Colours::white);
+            }
+            else if (sv.activeFret == capoFret)
             {
                 g.setColour(juce::Colour(Palette::cardBg));
                 g.fillEllipse(markerX - r, markerY - r, r * 2.f, r * 2.f);
@@ -1945,6 +1970,8 @@ public:
         setupSwitchBtn(artSustain, "Sustain", Palette::amber, 26, 0.8f);
         setupSwitchBtn(artMute, "Palm Mute", Palette::rose, 27, 0.8f);
         setupSwitchBtn(artTap, "Tapping", Palette::emerald, 28, 0.8f);
+        setupSwitchBtn(artNatHarm, "Nat. Harmonic", Palette::sky, naturalHarmonicKey, 0.8f);
+        setupSwitchBtn(artArtHarm, "Art. Harmonic", Palette::rose, artificialHarmonicKey, 0.8f);
         setupSwitchBtn(legOff, "Off", Palette::inkSecondary, 23, 0.8f);
         setupSwitchBtn(legHammer, "Hammer / Pull", Palette::sky, 24, 0.8f);
         setupSwitchBtn(legSlide, "Legato slide", Palette::sky, 25, 0.7f);
@@ -1990,6 +2017,7 @@ public:
     {
         const std::pair<juce::TextButton*, int> switches[] = {
             {&artSustain, 26}, {&artMute, 27}, {&artTap, 28},
+            {&artNatHarm, naturalHarmonicKey}, {&artArtHarm, artificialHarmonicKey},
             {&legOff, 23}, {&legHammer, 24}, {&legSlide, 25},
             {&strumDown, strumDownNote}, {&strumUp, strumUpNote},
         };
@@ -2032,6 +2060,8 @@ public:
         stringChoice.setVisible(!strumming);
         stringChoice.setEnabled(keyboardMode && !strumming);
         artTap.setVisible(!strumming);
+        artNatHarm.setVisible(!strumming);
+        artArtHarm.setVisible(!strumming);
         legOff.setVisible(!strumming);
         legHammer.setVisible(!strumming);
         legSlide.setVisible(!strumming);
@@ -2049,6 +2079,8 @@ public:
         artSustain.setToggleState(isSustain, juce::dontSendNotification);
         artMute.setToggleState(isMute, juce::dontSendNotification);
         artTap.setToggleState(snap.articulation == 3, juce::dontSendNotification);
+        artNatHarm.setToggleState(snap.articulation == 4, juce::dontSendNotification);
+        artArtHarm.setToggleState(snap.articulation == 5, juce::dontSendNotification);
         legOff.setToggleState(snap.baseLegatoMode == 0, juce::dontSendNotification);
         legHammer.setToggleState(snap.baseLegatoMode == 1, juce::dontSendNotification);
         legSlide.setToggleState(snap.baseLegatoMode == 2, juce::dontSendNotification);
@@ -2064,13 +2096,13 @@ public:
         g.setColour(juce::Colour(Palette::inkSecondary));
         g.setFont(juce::Font(juce::FontOptions("Consolas", 10.5f, juce::Font::bold)));
 
-        g.drawText("ARTICULATION", 20, 52, 400, 18, juce::Justification::centredLeft);
+        g.drawText("ARTICULATION", 20, 46, 400, 18, juce::Justification::centredLeft);
         if (slideSlider.isVisible())
         {
-            g.drawText("LEGATO MODE", 20, 146, 400, 18, juce::Justification::centredLeft);
-            g.drawText("SLIDE DURATION", 20, 224, 200, 18, juce::Justification::centredLeft);
+            g.drawText("LEGATO MODE", 20, 162, 400, 18, juce::Justification::centredLeft);
+            g.drawText("SLIDE DURATION", 20, 234, 200, 18, juce::Justification::centredLeft);
             g.setColour(juce::Colour(Palette::sky));
-            g.drawText(juce::String(juce::roundToInt(slideSlider.getValue())) + " ms", 460, 224, 80, 18, juce::Justification::centredRight);
+            g.drawText(juce::String(juce::roundToInt(slideSlider.getValue())) + " ms", 460, 234, 80, 18, juce::Justification::centredRight);
             g.setColour(juce::Colour(Palette::inkSecondary));
         }
         g.drawText("PICKUP SELECTOR (3-WAY)", 20, 320, 300, 18, juce::Justification::centredLeft);
@@ -2090,15 +2122,17 @@ public:
         strumDown.setBounds(598, 371, 134, 44);
         strumUp.setBounds(744, 371, 134, 44);
         strumSlider.setBounds(906, 386, 246, 29);
-        artSustain.setBounds(20, 78, 166, 42);
-        artMute.setBounds(197, 78, 166, 42);
-        artTap.setBounds(374, 78, 166, 42);
+        artSustain.setBounds(20, 68, 166, 38);
+        artMute.setBounds(197, 68, 166, 38);
+        artTap.setBounds(374, 68, 166, 38);
+        artNatHarm.setBounds(20, 112, 254, 38);
+        artArtHarm.setBounds(286, 112, 254, 38);
 
-        legOff.setBounds(20, 172, 166, 42);
-        legHammer.setBounds(197, 172, 166, 42);
-        legSlide.setBounds(374, 172, 166, 42);
+        legOff.setBounds(20, 184, 166, 38);
+        legHammer.setBounds(197, 184, 166, 38);
+        legSlide.setBounds(374, 184, 166, 38);
 
-        slideSlider.setBounds(20, 241, 520, 32);
+        slideSlider.setBounds(20, 252, 520, 30);
 
         pkBridge.setBounds(20, 346, 166, 40);
         pkMiddle.setBounds(197, 346, 166, 40);
@@ -2118,7 +2152,10 @@ private:
                         uint32_t accent, int midiKey, float vel)
     {
         b.setButtonText(label);
-        b.getProperties().set("keyLabel", noteName(midiKey));
+        const auto& actions = FacetKeyswitchMap::actions;
+        const auto index = static_cast<size_t>(std::find(actions.begin(), actions.end(), midiKey) - actions.begin());
+        const int defaultNote = index < FacetKeyswitchMap::defaults.size() ? FacetKeyswitchMap::defaults[index] : midiKey;
+        if (defaultNote >= 0) b.getProperties().set("keyLabel", noteName(defaultNote));
         b.getProperties().set("accentColour", static_cast<int>(accent));
         b.getProperties().set("ledPill", true);
         b.onClick = [this, midiKey, vel]
@@ -2134,7 +2171,7 @@ private:
 
     StudioKnob muteKnob, volKnob, toneKnob, posKnob;
     juce::TextButton pkBridge, pkMiddle, pkNeck;
-    juce::TextButton artSustain, artMute, artTap, legOff, legHammer, legSlide;
+    juce::TextButton artSustain, artMute, artTap, artNatHarm, artArtHarm, legOff, legHammer, legSlide;
     juce::ComboBox intentChoice;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> intentAttachment;
     juce::ComboBox stringChoice;
@@ -2166,7 +2203,7 @@ class KeyswitchSettings final : public juce::Component
         const char* group = nullptr;
     };
 
-    static constexpr std::array<Row, 10> techniqueRows{{
+    static constexpr std::array<Row, 12> techniqueRows{{
         {23, "Off (Retrigger)", "Latch", "LEGATO"},
         {24, "Hammer / Pull", "Latch"},
         {25, "Legato slide", "Latch"},
@@ -2177,6 +2214,8 @@ class KeyswitchSettings final : public juce::Component
         {26, "Sustain", "Latch", "ARTICULATION"},
         {27, "Palm mute", "Latch"},
         {28, "Tapping", "Latch"},
+        {naturalHarmonicKey, "Natural harmonic", "Latch"},
+        {artificialHarmonicKey, "Artificial harmonic", "Latch"},
     }};
 
     static constexpr std::array<Row, 7> stringRows{{
@@ -3096,6 +3135,16 @@ private:
         {
             artName = "Tapping";
             artCol = Palette::emerald;
+        }
+        else if (snapshot.articulation == 4)
+        {
+            artName = "Nat. Harmonic";
+            artCol = Palette::sky;
+        }
+        else if (snapshot.articulation == 5)
+        {
+            artName = "Art. Harmonic";
+            artCol = Palette::rose;
         }
         cursorX = drawPill(cursorX, "ARTICULATION", artName, artCol);
 

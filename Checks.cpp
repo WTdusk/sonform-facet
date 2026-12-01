@@ -328,6 +328,116 @@ static void checkFacetCapo()
     require(guitar.mpeNoteOn(2, 44, .8f, expr) == 0 && guitar.stringView(0).activeFret == 3, "MPE at capo accepted");
 }
 
+static double bandPowerAt(FacetEngine& guitar, double sampleRate, double targetHz, int settleSamples, int windowSamples)
+{
+    for (int i = 0; i < settleSamples; ++i) guitar.tick();
+    double re = 0, im = 0;
+    const double step = 6.283185307179586 * targetHz / sampleRate;
+    for (int i = 0; i < windowSamples; ++i)
+    {
+        const double x = guitar.tick();
+        const double angle = step * i;
+        re += x * std::cos(angle);
+        im += x * std::sin(angle);
+    }
+    return (re * re + im * im) / (static_cast<double>(windowSamples) * windowSamples);
+}
+
+static void checkFacetHarmonics()
+{
+    constexpr double sr = 48000.0;
+    FacetEngine guitar;
+    guitar.prepare(sr);
+
+    // Natural harmonics: only valid node frets are playable.
+    guitar.inputNote(1, naturalHarmonicKey, .8f, false);
+    require(guitar.activeArticulation() == 4, "Natural harmonic articulation selected");
+    guitar.selectString(0);
+    const int open0 = guitar.stringOpenMidi(0);
+    for (int fret = 0; fret <= 24; ++fret)
+    {
+        const int expectedOrder = FacetEngine::naturalHarmonicOrder(fret);
+        const int played = guitar.inputNote(1, open0 + fret, .8f, false);
+        if (expectedOrder > 0)
+        {
+            require(played == 0 && guitar.stringView(0).activeFret == fret
+                        && guitar.stringView(0).harmonicOrder == expectedOrder,
+                    "Natural harmonic node fret must play with expected harmonic order");
+            guitar.off(1, open0 + fret);
+        }
+        else
+        {
+            require(played == -1, "Non-harmonic fret must be rejected in natural harmonic mode");
+        }
+    }
+
+    // Auto-string selection in natural harmonic mode skips strings where the pitch is not a node fret.
+    guitar.reset();
+    guitar.inputNote(1, naturalHarmonicKey, .8f, false);
+    // MIDI 47 is fret 6 on string 0 (invalid) and fret 2 on string 1 (invalid) -> unplayable.
+    require(guitar.inputNote(1, 47, .8f, false) == -1, "Pitch with no natural harmonic node on any string rejected");
+    // MIDI 52 is fret 11 on string 0 (invalid), fret 7 on string 1 (N=3), fret 4 on string 2 (N=5).
+    const int autoString = guitar.inputNote(1, 52, .8f, false);
+    require((autoString == 1 || autoString == 2) && guitar.stringView(autoString).harmonicOrder > 1,
+            "Auto string selects a valid natural harmonic node");
+
+    // Capo shifts natural harmonic nodes relative to the capo fret.
+    guitar.reset();
+    guitar.setCapo(2);
+    guitar.inputNote(1, naturalHarmonicKey, .8f, false);
+    guitar.selectString(0);
+    require(guitar.inputNote(1, open0 + 2 + 6, .8f, false) == -1, "Capo non-node fret rejected");
+    require(guitar.inputNote(1, open0 + 2 + 12, .8f, false) == 0
+                && guitar.stringView(0).harmonicOrder == 2,
+            "Capo + 12th fret plays 2nd natural harmonic");
+
+    // Spectral check for natural harmonic N=3 (7th fret on open string 0).
+    guitar.reset();
+    guitar.setCapo(0);
+    guitar.inputNote(1, naturalHarmonicKey, .8f, false);
+    require(guitar.inputNote(2, open0 + 7, .8f, false) == 0, "Trigger 7th fret natural harmonic");
+    const double openHz = 440.0 * std::exp2((open0 - 69) / 12.0);
+    const double nhTarget = bandPowerAt(guitar, sr, openHz * 3.0, 2400, 4800);
+    guitar.reset();
+    guitar.inputNote(1, naturalHarmonicKey, .8f, false);
+    guitar.inputNote(2, open0 + 7, .8f, false);
+    const double nhFund = bandPowerAt(guitar, sr, openHz * 1.0, 2400, 4800);
+    require(nhTarget > nhFund * 25.0 && nhTarget > 1e-6,
+            "7th-fret natural harmonic must be dominated by 3rd open-string partial");
+
+    // Artificial harmonics: playable on any fret, velocity selects harmonic order N = 2, 3, 4, 5.
+    guitar.reset();
+    guitar.inputNote(1, artificialHarmonicKey, .8f, false);
+    require(guitar.activeArticulation() == 5, "Artificial harmonic articulation selected");
+    const struct { float velocity; int order; } tiers[] = {
+        {.35f, 2}, {.62f, 3}, {.82f, 4}, {.96f, 5}
+    };
+    const int frettedNote = open0 + 2; // Fret 2 (not a natural harmonic node)
+    const double frettedHz = 440.0 * std::exp2((frettedNote - 69) / 12.0);
+    for (const auto& tier : tiers)
+    {
+        guitar.reset();
+        guitar.inputNote(1, artificialHarmonicKey, .8f, false);
+        require(guitar.inputNote(2, frettedNote, tier.velocity, false) == 0,
+                "Artificial harmonic plays on any fret");
+        require(guitar.stringView(0).harmonicOrder == tier.order,
+                "Velocity selects expected artificial harmonic degree");
+        const double targetEnergy = bandPowerAt(guitar, sr, frettedHz * tier.order, 2400, 4800);
+        guitar.reset();
+        guitar.inputNote(1, artificialHarmonicKey, .8f, false);
+        guitar.inputNote(2, frettedNote, tier.velocity, false);
+        const double fundEnergy = bandPowerAt(guitar, sr, frettedHz, 2400, 4800);
+        require(targetEnergy > fundEnergy * 20.0 && targetEnergy > 1e-6,
+                "Artificial harmonic energy must peak at velocity-selected harmonic multiple");
+    }
+
+    // Strum mode suspends harmonic articulations and restores them when turned off.
+    guitar.setStrum(true, 30.f);
+    require(guitar.activeArticulation() == 1, "Strum suspends artificial harmonic");
+    guitar.setStrum(false, 30.f);
+    require(guitar.activeArticulation() == 5, "Exiting strum restores artificial harmonic");
+}
+
 int main()
 {
     try
@@ -339,6 +449,7 @@ int main()
         checkSingleSlideMode();
         checkMomentaryLegato();
         checkFacetCapo();
+        checkFacetHarmonics();
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

@@ -97,10 +97,18 @@ static bool checkKeyswitchSettings(juce::AudioProcessor& processor, juce::Compon
 
     FacetKeyswitchMap legacy;
     legacy.restore("0,1,2,3,4,5,6,7,8,9,10,11,12,13,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35");
+    FacetKeyswitchMap legacy33;
+    legacy33.restore("0,1,2,3,4,5,6,7,8,9,10,11,12,13,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,12,13");
     FacetKeyswitchMap roundTrip;
     roundTrip.restore(legacy.serialise());
     return FacetKeyswitchMap::actionFor(roundTrip.snapshot(), 12, false) == holdHammerKey
         && FacetKeyswitchMap::actionFor(roundTrip.snapshot(), 12, true) == FacetKeyswitchMap::strumDownHigh
+        && FacetKeyswitchMap::actionFor(legacy33.snapshot(), 17, false) == naturalHarmonicKey
+        && FacetKeyswitchMap::actionFor(legacy33.snapshot(), 18, false) == artificialHarmonicKey
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 17, false) == naturalHarmonicKey
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 18, false) == artificialHarmonicKey
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 17, true) == -1
+        && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 18, true) == -1
         && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 21, false) == -1
         && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 21, true) == strumDownNote
         && FacetKeyswitchMap::actionFor(FacetKeyswitchMap::defaults, 25, true) == -1
@@ -575,10 +583,13 @@ int main(int argc, char** argv)
         if (FacetKeyswitchMap::actionFor(mapping, note, true) != -1
             || FacetKeyswitchMap::actionFor(mapping, note, false) != note) return 1;
     auto* tapping = findControl<juce::TextButton>(*settings, "Tapping");
+    auto* natHarm = findControl<juce::TextButton>(*settings, "Nat. Harmonic");
+    auto* artHarm = findControl<juce::TextButton>(*settings, "Art. Harmonic");
     auto* slide = findControl<juce::TextButton>(*settings, "Legato slide");
     auto* palm = findControl<juce::TextButton>(*settings, "Palm Mute");
-    if (!range->isEnabled() || !tapping || !slide || !palm
-        || tapping->isVisible() || slide->isVisible() || !palm->isVisible()) return 1;
+    if (!range->isEnabled() || !tapping || !natHarm || !artHarm || !slide || !palm
+        || tapping->isVisible() || natHarm->isVisible() || artHarm->isVisible()
+        || slide->isVisible() || !palm->isVisible()) return 1;
     range->setSelectedId(7, juce::sendNotificationSync);
     bool rangeApplied = false;
     for (auto* param : processor->getParameters())
@@ -587,7 +598,8 @@ int main(int argc, char** argv)
     if (!rangeApplied) return 1;
     strum->setToggleState(false, juce::sendNotificationSync);
     settings->syncState(FretboardSnapshot{}, 0, 0);
-    if (range->isEnabled() || !tapping->isVisible() || !slide->isVisible() || !menu->isVisible()) return 1;
+    if (range->isEnabled() || !tapping->isVisible() || !natHarm->isVisible() || !artHarm->isVisible()
+        || !slide->isVisible() || !menu->isVisible()) return 1;
     settings->syncState(lockedStringSnapshot, 0, 0);
     if (!menu->isEnabled() || menu->getSelectedId() != 7) return 1;
     settings->syncState(FretboardSnapshot{}, 0, 0);
