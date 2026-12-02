@@ -833,7 +833,10 @@ private:
     {
         return gRect.getX() + (headstockLeft ? (1.f - nx) : nx) * gRect.getWidth();
     }
-    float gy(float ny) const noexcept { return gRect.getY() + ny * gRect.getHeight(); }
+    float gy(float ny) const noexcept
+    {
+        return gRect.getY() + (headstockLeft ? (1.f - ny) : ny) * gRect.getHeight();
+    }
 
     static juce::Rectangle<float> rectFromEdges(float xA, float yA, float xB, float yB) noexcept
     {
@@ -938,7 +941,7 @@ private:
         const float halfH = onNeck
             ? neckHalfHeightAtX(clampedX) * 0.80f
             : bodyEndHalfH * 0.80f + std::abs(clampedX - neckEndX) / std::max(1.f, std::abs(bridgeSaddleX - neckEndX)) * (bodyEndHalfH * 0.16f);
-        const float t = static_cast<float>(s) / 5.f;
+        const float t = headstockLeft ? (1.f - static_cast<float>(s) / 5.f) : (static_cast<float>(s) / 5.f);
         return (neckCenterY - halfH) + t * (halfH * 2.f);
     }
 
@@ -1038,8 +1041,9 @@ private:
         facetDecal.clear();
         lettering.createPath(facetDecal);
         const float decalX = std::min(gx(0.871f), gx(0.871f + 0.074f));
+        const float decalY = std::min(gy(0.532f), gy(0.532f + 0.052f));
         facetDecal.applyTransform(facetDecal.getTransformToScaleToFit(
-            decalX, gy(.532f), gRect.getWidth() * .074f, gRect.getHeight() * .052f, true));
+            decalX, decalY, gRect.getWidth() * .074f, gRect.getHeight() * .052f, true));
 
         bridgePlate = rectFromEdges(gx(0.1245f), gy(0.3770f), gx(0.2275f), gy(0.6260f));
         bridgeSaddleX = gx(0.1450f);
@@ -1257,12 +1261,12 @@ private:
         {
             const auto post = tunerPostPos[static_cast<size_t>(s)];
             const float bx = post.x + 8.f * dir;
-            const float by = post.y - 16.f;
+            const float by = post.y - 16.f * dir;
             g.setColour(juce::Colour(Palette::chromeDark));
             g.drawLine(post.x, post.y, bx, by, 2.5f);
             juce::Path btn;
             btn.addRoundedRectangle(-6.f, -4.2f, 12.f, 8.4f, 3.2f);
-            btn.applyTransform(juce::AffineTransform::rotation(0.42f * dir).translated(bx + 2.f * dir, by - 3.f));
+            btn.applyTransform(juce::AffineTransform::rotation(0.42f).translated(bx + 2.f * dir, by - 3.f * dir));
             juce::ColourGradient pegGrad(juce::Colour(Palette::chromeLight), bx - 4.f, by - 8.f,
                                          juce::Colour(Palette::chromeDark), bx + 6.f, by + 2.f, false);
             g.setGradientFill(pegGrad);
@@ -1495,7 +1499,7 @@ private:
             }
 
             const float ph = bridgePlate.getHeight() * 0.84f;
-            const float slant = 0.24f * nutDir();
+            const float slant = 0.24f;
             juce::Rectangle<float> bCoil(bridgePickupX - 9.5f, neckCenterY - ph * 0.5f, 19.f, ph);
             juce::Path coilPath;
             coilPath.addRoundedRectangle(bCoil, 8.5f);
@@ -1590,10 +1594,11 @@ private:
             g.drawLine(cx + std::sin(angle) * (ir * 0.25f), cy - std::cos(angle) * (ir * 0.25f),
                        cx + std::sin(angle) * (ir * 0.92f), cy - std::cos(angle) * (ir * 0.92f), 1.9f);
 
+            const float labelY = headstockLeft ? (controlPlate.getY() - 14.f) : (controlPlate.getBottom() + 2.f);
             g.setColour(hot ? juce::Colour(Palette::amber) : juce::Colour(Palette::inkSecondary));
             g.setFont(juce::Font(juce::FontOptions("Consolas", 8.5f, juce::Font::bold)));
             g.drawText(caption + " " + juce::String(juce::roundToInt(value * 100.f)),
-                       juce::Rectangle<float>(cx - 24.f, controlPlate.getBottom() + 2.f, 48.f, 12.f).toNearestInt(),
+                       juce::Rectangle<float>(cx - 24.f, labelY, 48.f, 12.f).toNearestInt(),
                        juce::Justification::centred);
         };
 
@@ -1624,11 +1629,12 @@ private:
             g.setColour(hot ? juce::Colour(Palette::amberBright) : juce::Colour(0xff525866));
             g.drawRoundedRectangle(tipX - 5.f, tipY - 7.f, 10.f, 14.f, 3.5f, 1.f);
 
+            const float labelY = headstockLeft ? (controlPlate.getY() - 14.f) : (controlPlate.getBottom() + 2.f);
             const char* posNames[] = {"BRIDGE", "MIDDLE", "NECK"};
             g.setColour(hot ? juce::Colour(Palette::amber) : juce::Colour(Palette::inkSecondary));
             g.setFont(juce::Font(juce::FontOptions("Consolas", 8.5f, juce::Font::bold)));
             g.drawText(posNames[step],
-                       juce::Rectangle<float>(switchSlotRect.getCentreX() - 24.f, controlPlate.getBottom() + 2.f, 48.f, 12.f).toNearestInt(),
+                       juce::Rectangle<float>(switchSlotRect.getCentreX() - 24.f, labelY, 48.f, 12.f).toNearestInt(),
                        juce::Justification::centred);
         }
     }
@@ -1729,7 +1735,7 @@ private:
                 g.drawLine(nutX, yNut, fretAnchorX, yAnchor, thick);
             }
 
-            const float bendDir = s >= 3 ? -1.f : 1.f;
+            const float bendDir = headstockLeft ? (s < 3 ? -1.f : 1.f) : (s >= 3 ? -1.f : 1.f);
             const float bendPx = active ? std::clamp(sv.bendSemitones, -2.f, 2.f) * 3.2f * bendDir : 0.f;
 
             if (active)
@@ -1868,7 +1874,7 @@ private:
                 g.drawLine(fromX, y0, markerX, y1, 3.2f);
             }
 
-            const float bendDir = s >= 3 ? -1.f : 1.f;
+            const float bendDir = headstockLeft ? (s < 3 ? -1.f : 1.f) : (s >= 3 ? -1.f : 1.f);
             const float bendPx = std::clamp(sv.bendSemitones, -2.f, 2.f) * 3.0f * bendDir;
             const float markerY = stringYAtX(s, markerX) + bendPx;
 
