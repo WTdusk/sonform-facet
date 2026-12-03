@@ -2306,15 +2306,20 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> strumTimeAttachment;
 };
 
+// GCC requires default member initializers of nested classes to only be used in
+// complete-class contexts of the enclosing class; the row tables below are static
+// member initializers, so Row must live at namespace scope to build on GCC/Clang.
+struct KeyswitchRow
+{
+    int action;
+    l10n::Text name;
+    l10n::Text behavior;
+    l10n::Text group {};
+};
+
 class KeyswitchSettings final : public juce::Component
 {
-    struct Row
-    {
-        int action;
-        l10n::Text name;
-        l10n::Text behavior;
-        l10n::Text group {};
-    };
+    using Row = KeyswitchRow;
 
     static constexpr std::array<Row, 10> techniqueRows{{
         {23, l10n::retrigger, l10n::latch, l10n::legato},
