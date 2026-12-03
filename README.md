@@ -1,4 +1,4 @@
-# SONFORM Facet
+﻿# SONFORM Facet
 
 **中文** · [English](#english)
 
@@ -30,6 +30,7 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 - **扫弦（Strum mode）**：在 **Playing controls → STRUM** 开启后，先按住和弦，再按 **A-1（MIDI 21）** 下扫或 **A#-1（MIDI 22）** 上扫（也可用界面 **Downstroke / Upstroke** 按钮）。支持 **10–90 ms** 扫弦时长（默认 32 ms）与局部弦区选择；通道 1 自动分弦，通道 2–7 可指定六弦至一弦。
 - **物理变调夹（Physical Capo）**：默认关闭且不在指板显示。点击顶栏 **Capo** 或在 **SETTINGS → 6-STRING TUNING** 开启后，可在 1–12 品间夹持并在指板上直接左右拖动。有效空弦音高、击勾/滑弦回落、扫弦、MPE 及屏幕键盘音域同步跟随。
 - **琴头朝向（Guitar Orientation）**：**PLAYER** 界面的电吉他默认采用**琴头朝左（Headstock Left）**布局，可在 **SETTINGS → GUITAR VIEW** 随时切换为 **Headstock Right（琴头朝右）**，并随工程状态自动保存。
+- **界面语言（Language）**：默认使用中文界面（DAW 自动化参数名称同步提供中文显示），可在 **设置 → 语言** 中随时实时切换 **中文** 与 **English**，并随工程状态保存。
 - **拾音器与音色**：在 **Playing controls** 可调 3 档拾音器混合（琴桥至琴颈）、掌根闷音与手位。
 
 ### 自定义键位（Keyswitch Map）
@@ -110,6 +111,7 @@ The UI is organized into **PLAYER** and **SETTINGS**, with a gear button on the 
 - **Strum Mode**: Enable **Strum mode** in **Playing controls → STRUM**, hold a chord, and trigger downstrokes/upstrokes with **A-1 (MIDI 21)** / **A#-1 (MIDI 22)** (10–90 ms duration, selectable string ranges).
 - **Physical Capo**: Off and hidden by default. Enable **Capo** in the top bar or **SETTINGS → 6-STRING TUNING** to clamp frets 1–12 and drag directly on the neck. Open pitches, pull-offs, slides, strumming, MPE, and keyboard range all follow the capo.
 - **Guitar Orientation**: The **PLAYER** view defaults to **Headstock Left**, and can be switched between **Headstock Left** and **Headstock Right** under **SETTINGS → GUITAR VIEW** (saved with your project).
+- **UI Language**: Defaults to Chinese (with Chinese DAW automation parameter names) and can be switched live between **中文** and **English** under **SETTINGS → LANGUAGE** (saved with your project).
 
 ### MIDI Guitar & MPE
 

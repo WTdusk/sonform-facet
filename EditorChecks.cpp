@@ -25,7 +25,7 @@ static T* findControl(juce::Component& parent, const juce::String& name)
 static bool checkKeyswitchSettings(juce::AudioProcessor& processor, juce::Component& setup)
 {
     const auto fail = [](int line) { std::cerr << "Keyswitch check failed at line " << line << "\n"; return false; };
-    auto* reset = findControl<juce::TextButton>(setup, "Reset Keyswitches");
+    auto* reset = findControl<juce::TextButton>(setup, juce::String::fromUTF8("重置键位开关"));
     auto* table = reset ? dynamic_cast<guitar_ui::KeyswitchSettings*>(reset->getParentComponent()) : nullptr;
     auto* viewport = table ? table->findParentComponentOfClass<juce::Viewport>() : nullptr;
     if (!table || !viewport || table->getHeight() <= viewport->getHeight()) return fail(__LINE__);
@@ -39,8 +39,8 @@ static bool checkKeyswitchSettings(juce::AudioProcessor& processor, juce::Compon
         const int assigned = FacetKeyswitchMap::defaults[i];
         const auto* note = findNote(action);
         if (!note || note->getBounds().isEmpty() || !table->getLocalBounds().contains(note->getBounds())
-            || note->getText() != (assigned < 0 ? juce::String("Unassigned") : guitar_ui::noteName(assigned))
-            || note->getNumItems() != 68 || note->getItemText(0) != "Unassigned")
+            || note->getText() != (assigned < 0 ? juce::String::fromUTF8("未分配") : guitar_ui::noteName(assigned))
+            || note->getNumItems() != 68 || note->getItemText(0) != juce::String::fromUTF8("未分配"))
             return fail(__LINE__);
         for (int item = 1; item < note->getNumItems(); ++item)
         {
@@ -71,7 +71,7 @@ static bool checkKeyswitchSettings(juce::AudioProcessor& processor, juce::Compon
     if (lockSecond->getText() != "B0" || lockFirst->getText() != "A#0") return fail(__LINE__);
     lockFirst->setSelectedItemIndex(0, juce::dontSendNotification);
     lockFirst->onChange();
-    if (lockFirst->getText() != "Unassigned") return fail(__LINE__);
+    if (lockFirst->getText() != juce::String::fromUTF8("未分配")) return fail(__LINE__);
     reset->onClick();
     assign(97);
     if (lockFirst->getText() != "C#6") return fail(__LINE__);
@@ -227,7 +227,7 @@ static bool checkMpeProcessor(juce::AudioProcessor& processor, juce::TextButton&
 
     if (!processor.supportsMPE() || mpeMode.getToggleState()) return false;
     mpeMode.setToggleState(true, juce::sendNotificationSync);
-    if (mpeMode.getButtonText() != "MPE: ON") return false;
+    if (mpeMode.getButtonText() != juce::String::fromUTF8("MPE: 开启")) return false;
     const auto dry = render(16, false, -1);
     const auto pressure = render(16, true, -1);
     const auto timbre = render(16, false, 0);
@@ -256,8 +256,8 @@ static bool checkMpePerString(juce::AudioProcessor& processor, juce::TextButton&
                               guitar_ui::SettingsSubpage& settings)
 {
     auto& midiSetup = *mpeMode.getParentComponent();
-    auto* fixed = findControl<juce::TextButton>(midiSetup, "MPE Per String");
-    auto* order = findControl<juce::TextButton>(midiSetup, "Ch 1 = low string");
+    auto* fixed = findControl<juce::TextButton>(midiSetup, juce::String::fromUTF8("MPE 逐弦分配"));
+    auto* order = findControl<juce::TextButton>(midiSetup, juce::String::fromUTF8("通道 1 = 最低音弦"));
     if (!fixed || !order || fixed->isVisible() || fixed->getToggleState()) return false;
 
     auto plays = [&](int channel, int note)
@@ -275,7 +275,7 @@ static bool checkMpePerString(juce::AudioProcessor& processor, juce::TextButton&
     if (!fixed->isVisible() || order->isEnabled() || !plays(8, 41)) return false;
     fixed->setToggleState(true, juce::sendNotificationSync);
     syncUi();
-    if (!order->isEnabled() || order->getButtonText() != "Ch 2 = low string"
+    if (!order->isEnabled() || order->getButtonText() != juce::String::fromUTF8("通道 2 = 最低音弦")
         || !plays(2, 88) || plays(2, 41) || !plays(7, 41) || plays(8, 41)) return false;
 
     juce::AudioBuffer<float> beforeSwitch(2, 256);
@@ -333,7 +333,7 @@ static bool checkMpePerString(juce::AudioProcessor& processor, juce::TextButton&
 
 static bool checkCapo(juce::AudioProcessor& processor, juce::AudioProcessorEditor& editor)
 {
-    auto* capoBtn = findControl<juce::TextButton>(editor, "Capo: OFF");
+    auto* capoBtn = findControl<juce::TextButton>(editor, juce::String::fromUTF8("变调夹: 关闭"));
     if (!capoBtn || capoBtn->findParentComponentOfClass<juce::Viewport>() || !capoBtn->isVisible()
         || capoBtn->getBounds().isEmpty() || capoBtn->getToggleState())
         return false;
@@ -350,7 +350,7 @@ static bool checkCapo(juce::AudioProcessor& processor, juce::AudioProcessorEdito
 
     if (!plays(41)) return false;
     capoBtn->setToggleState(true, juce::sendNotificationSync);
-    if (capoBtn->getButtonText() != "Capo: F2") return false;
+    if (capoBtn->getButtonText() != juce::String::fromUTF8("变调夹: 2 品")) return false;
     if (plays(41) || !plays(43)) return false;
 
     juce::MemoryBlock saved;
@@ -373,16 +373,16 @@ static bool checkCapo(juce::AudioProcessor& processor, juce::AudioProcessorEdito
     if (capoOnParam->getValue() != 0.f) return false;
 
     capoBtn->setToggleState(false, juce::sendNotificationSync);
-    const bool restoredOff = capoBtn->getButtonText() == "Capo: OFF" && plays(41);
+    const bool restoredOff = capoBtn->getButtonText() == juce::String::fromUTF8("变调夹: 关闭") && plays(41);
     processor.reset();
     return restoredOff;
 }
 
 static bool checkGuitarOrientation(juce::AudioProcessor& processor, juce::AudioProcessorEditor& editor)
 {
-    auto* orientation = findControl<juce::ComboBox>(editor, "Headstock Left");
+    auto* orientation = findControl<juce::ComboBox>(editor, juce::String::fromUTF8("琴头朝左"));
     if (!orientation || orientation->getNumItems() != 2
-        || orientation->getItemText(1) != "Headstock Right"
+        || orientation->getItemText(1) != juce::String::fromUTF8("琴头朝右")
         || orientation->getSelectedId() != 1
         || orientation->getBounds().isEmpty()
         || !orientation->findParentComponentOfClass<juce::Viewport>())
@@ -424,6 +424,76 @@ static bool checkGuitarOrientation(juce::AudioProcessor& processor, juce::AudioP
 
     orientation->setSelectedId(1, juce::sendNotificationSync);
     return stage->isHeadstockLeft();
+}
+
+static bool checkLanguage(juce::AudioProcessor& processor, guitar_ui::FacetEditor& editor,
+                          guitar_ui::BrightGuitarKeyboard& keyboard)
+{
+    auto fail = [](const char* step)
+    {
+        std::cerr << "Language check failed during " << step << '\n';
+        return false;
+    };
+    auto findLanguage = [](juce::AudioProcessor& instance) -> juce::AudioParameterChoice*
+    {
+        for (auto* param : instance.getParameters())
+            if (auto* choice = dynamic_cast<juce::AudioParameterChoice*>(param); choice && choice->paramID == "uiLanguage")
+                return choice;
+        return nullptr;
+    };
+
+    editor.selectPage(1);
+    auto* parameter = findLanguage(processor);
+    auto* language = findControl<juce::ComboBox>(editor, "English");
+    auto* orientation = findControl<juce::ComboBox>(editor, juce::String::fromUTF8("琴头朝左"));
+    auto* reset = findControl<juce::TextButton>(editor, juce::String::fromUTF8("重置键位开关"));
+    auto* standard = findControl<juce::TextButton>(editor, juce::String::fromUTF8("标准调弦"));
+    const auto* viewport = language ? language->findParentComponentOfClass<juce::Viewport>() : nullptr;
+    if (!parameter || !language || !orientation || !reset || !standard || !viewport
+        || !language->isVisible() || language->getBounds().isEmpty()
+        || !viewport->isVisible()
+        || parameter->getName(128) != juce::String::fromUTF8("界面语言") || parameter->getIndex() != 1
+        || language->getNumItems() != 2 || language->getItemText(1) != juce::String::fromUTF8("中文")
+        || language->getSelectedId() != 2
+        || !keyboard.keyswitchTooltip(26, false).endsWith(juce::String::fromUTF8("演奏法: 延音")))
+        return fail("initial Chinese UI");
+
+    auto* keyswitch = dynamic_cast<juce::ComboBox*>(reset->getParentComponent()->findChildWithID("keyswitchNote_29"));
+    if (!keyswitch || keyswitch->getText() != "F0") return fail("initial keyswitch mapping");
+    orientation->setSelectedId(2, juce::sendNotificationSync);
+    language->setSelectedId(1, juce::sendNotificationSync);
+    if (parameter->getIndex() != 0 || language->getText() != "English"
+        || orientation->getSelectedId() != 2 || orientation->getText() != "Headstock Right"
+        || standard->getButtonText() != "Standard" || reset->getButtonText() != "Reset Keyswitches"
+        || keyswitch->getItemText(0) != "Unassigned" || keyswitch->getText() != "F0"
+        || !keyboard.keyswitchTooltip(26, false).endsWith("Articulation: Sustain"))
+        return fail("switch to English");
+
+    juce::MemoryBlock saved;
+    processor.getStateInformation(saved);
+    std::unique_ptr<juce::AudioProcessor> restored(createPluginFilter());
+    auto* restoredLanguage = findLanguage(*restored);
+    if (!restoredLanguage) return fail("parameter lookup after restore");
+    restored->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    if (restoredLanguage->getIndex() != 0) return fail("English state recall");
+    auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), static_cast<int>(saved.getSize()));
+    if (!xml) return fail("preset XML read");
+    auto legacy = juce::ValueTree::fromXml(*xml);
+    legacy.removeChild(legacy.getChildWithProperty("id", "uiLanguage"), nullptr);
+    juce::AudioProcessor::copyXmlToBinary(*legacy.createXml(), saved);
+    restored->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+    if (restoredLanguage->getIndex() != 1) return fail("legacy preset recall");
+
+    parameter->setValueNotifyingHost(1.f);
+    const bool switchedBack = language->getSelectedId() == 2
+        && orientation->getSelectedId() == 2 && orientation->getText() == juce::String::fromUTF8("琴头朝右")
+        && standard->getButtonText() == juce::String::fromUTF8("标准调弦")
+        && reset->getButtonText() == juce::String::fromUTF8("重置键位开关")
+        && keyswitch->getItemText(0) == juce::String::fromUTF8("未分配") && keyswitch->getText() == "F0"
+        && keyboard.keyswitchTooltip(26, false).endsWith(juce::String::fromUTF8("演奏法: 延音"));
+    orientation->setSelectedId(1, juce::sendNotificationSync);
+    editor.selectPage(0);
+    return switchedBack || fail("switch back to Chinese");
 }
 
 // Measure complete processor callbacks, including event dispatch, voicing and output filters.
@@ -498,7 +568,7 @@ int main(int argc, char** argv)
     {
         auto& ui = static_cast<guitar_ui::FacetEditor&>(*editor);
         if (juce::String(argv[1]) == "--preview-right")
-            if (auto* orientation = findControl<juce::ComboBox>(*editor, "Headstock Left"))
+            if (auto* orientation = findControl<juce::ComboBox>(*editor, juce::String::fromUTF8("琴头朝左")))
                 orientation->setSelectedId(2, juce::sendNotificationSync);
         if (juce::String(argv[1]) == "--preview-settings") ui.selectPage(1);
         if (juce::String(argv[1]) == "--preview-technique")
@@ -508,7 +578,7 @@ int main(int argc, char** argv)
         if (juce::String(argv[1]) == "--preview-keyswitches")
         {
             ui.selectPage(1);
-            auto* reset = findControl<juce::TextButton>(*editor, "Reset Keyswitches");
+            auto* reset = findControl<juce::TextButton>(*editor, juce::String::fromUTF8("重置键位开关"));
             if (!reset) return 1;
             preview = reset->getParentComponent();
         }
@@ -526,24 +596,29 @@ int main(int argc, char** argv)
         || guitar_ui::noteName(60) != "C3" || guitar_ui::noteName(96) != "C6"
         || keyboard->getRectangleForKey(holdHammerKey).getCentreX() >= keyboard->getRectangleForKey(holdSlideKey).getCentreX()
         || keyboard->getRectangleForKey(holdSlideKey).getCentreX() >= keyboard->getRectangleForKey(23).getCentreX()
-        || !guitar_ui::keyswitchFullName(holdHammerKey).startsWith("C-1  |  ")
-        || !guitar_ui::keyswitchFullName(holdSlideKey).startsWith("C#-1  |  ")
-        || !guitar_ui::keyswitchFullName(FacetKeyswitchMap::strumUpHigh).contains("Upstroke")
-        || guitar_ui::keyswitchFullName(30) != "Lock string 6" || guitar_ui::keyswitchFullName(35) != "Lock string 1")
+        || !guitar_ui::keyswitchFullName(holdHammerKey, guitar_ui::Language::zh).startsWith("C-1  |  ")
+        || !guitar_ui::keyswitchFullName(holdSlideKey, guitar_ui::Language::zh).startsWith("C#-1  |  ")
+        || !guitar_ui::keyswitchFullName(FacetKeyswitchMap::strumUpHigh, guitar_ui::Language::zh).contains(juce::String::fromUTF8("上扫"))
+        || guitar_ui::keyswitchFullName(30, guitar_ui::Language::zh) != juce::String::fromUTF8("锁定第 6 弦") || guitar_ui::keyswitchFullName(35, guitar_ui::Language::zh) != juce::String::fromUTF8("锁定第 1 弦"))
     {
         std::cerr << "Keyboard hold and string switch layout failed\n";
         return 1;
     }
+    if (!checkLanguage(*processor, static_cast<guitar_ui::FacetEditor&>(*editor), *keyboard))
+    {
+        std::cerr << "Live language switching or language state recall failed\n";
+        return 1;
+    }
     auto* keyboardRight = findControl<juce::TextButton>(*editor, ">");
-    auto* keyboardFit = findControl<juce::TextButton>(*editor, "Fit");
+    auto* keyboardFit = findControl<juce::TextButton>(*editor, juce::String::fromUTF8("适配"));
     if (!keyboardRight || !keyboardFit) return 1;
     keyboardRight->onClick();
     if (keyboard->getRangeStart() != 24 || keyboard->getRangeEnd() != 112) return 1;
     keyboardFit->onClick();
     if (keyboard->getRangeStart() != 12 || keyboard->getRangeEnd() != 100) return 1;
-    auto* mode = findControl<juce::TextButton>(*editor, "MIDI Guitar: OFF");
-    auto* mpeMode = findControl<juce::TextButton>(*editor, "MPE: OFF");
-    auto* menu = findControl<juce::ComboBox>(*editor, "Auto string");
+    auto* mode = findControl<juce::TextButton>(*editor, juce::String::fromUTF8("MIDI 吉他: 关闭"));
+    auto* mpeMode = findControl<juce::TextButton>(*editor, juce::String::fromUTF8("MPE: 关闭"));
+    auto* menu = findControl<juce::ComboBox>(*editor, juce::String::fromUTF8("自动选弦"));
     if (!mode || !mode->isVisible()
         || mode->getBounds().isEmpty() || !menu) return 1;
     if (!mpeMode || !mpeMode->isVisible() || mpeMode->getBounds().isEmpty()
@@ -554,13 +629,13 @@ int main(int argc, char** argv)
     }
     auto* settings = menu->findParentComponentOfClass<guitar_ui::SettingsSubpage>();
     if (!settings) return 1;
-    auto* panic = findControl<juce::TextButton>(*editor, "PANIC");
+    auto* panic = findControl<juce::TextButton>(*editor, juce::String::fromUTF8("一键消音"));
     auto* playerView = panic ? panic->getParentComponent() : nullptr;
     auto* gear = dynamic_cast<juce::TextButton*>(editor->findChildWithID("playerControlsButton"));
-    auto* back = findControl<juce::TextButton>(*editor, "Back to Player");
+    auto* back = findControl<juce::TextButton>(*editor, juce::String::fromUTF8("返回演奏页"));
     auto* setupView = mode->findParentComponentOfClass<juce::Viewport>();
     auto* facgce = findControl<juce::TextButton>(*editor, "FACGCE");
-    auto* standard = findControl<juce::TextButton>(*editor, "Standard");
+    auto* standard = findControl<juce::TextButton>(*editor, juce::String::fromUTF8("标准调弦"));
     if (!playerView || !setupView || panic->findParentComponentOfClass<juce::Viewport>() || !playerView->isVisible()
         || settings->isVisible() || setupView->isVisible() || !gear || !gear->isVisible() || !back || back->isVisible()
         || !facgce || !standard || facgce->findParentComponentOfClass<juce::Viewport>() != setupView
@@ -616,8 +691,8 @@ int main(int argc, char** argv)
         std::cerr << "Guitar orientation control, stage or state failed\n";
         return 1;
     }
-    auto* range = findControl<juce::ComboBox>(*settings, "All strings");
-    auto* strum = findControl<juce::TextButton>(*settings, "Strum mode");
+    auto* range = findControl<juce::ComboBox>(*settings, juce::String::fromUTF8("全部琴弦"));
+    auto* strum = findControl<juce::TextButton>(*settings, juce::String::fromUTF8("扫弦模式"));
     if (!range || !strum || range->getNumItems() != 8 || range->getBounds().isEmpty()) return 1;
     FretboardSnapshot lockedStringSnapshot;
     lockedStringSnapshot.selectedString = 5;
@@ -630,9 +705,9 @@ int main(int argc, char** argv)
     for (int note = 29; note <= 35; ++note)
         if (FacetKeyswitchMap::actionFor(mapping, note, true) != -1
             || FacetKeyswitchMap::actionFor(mapping, note, false) != note) return 1;
-    auto* tapping = findControl<juce::TextButton>(*settings, "Tapping");
-    auto* slide = findControl<juce::TextButton>(*settings, "Legato slide");
-    auto* palm = findControl<juce::TextButton>(*settings, "Palm Mute");
+    auto* tapping = findControl<juce::TextButton>(*settings, juce::String::fromUTF8("点弦"));
+    auto* slide = findControl<juce::TextButton>(*settings, juce::String::fromUTF8("连奏滑音"));
+    auto* palm = findControl<juce::TextButton>(*settings, juce::String::fromUTF8("手掌闷音"));
     if (!range->isEnabled() || !tapping || !slide || !palm
         || tapping->isVisible() || slide->isVisible() || !palm->isVisible()) return 1;
     range->setSelectedId(7, juce::sendNotificationSync);
@@ -648,7 +723,7 @@ int main(int argc, char** argv)
     if (!menu->isEnabled() || menu->getSelectedId() != 7) return 1;
     settings->syncState(FretboardSnapshot{}, 0, 0);
 
-    auto* autoStringKey = dynamic_cast<juce::ComboBox*>(findControl<juce::TextButton>(*editor, "Reset Keyswitches")
+    auto* autoStringKey = dynamic_cast<juce::ComboBox*>(findControl<juce::TextButton>(*editor, juce::String::fromUTF8("重置键位开关"))
         ->getParentComponent()->findChildWithID("keyswitchNote_29"));
     if (!autoStringKey) return 1;
     if (autoStringKey->getText() != "F0") return 1;
@@ -673,7 +748,7 @@ int main(int argc, char** argv)
             const bool unlocked = audio.getMagnitude(0, 64) > 0.f;
             mode->setToggleState(true, juce::sendNotificationSync);
             settings->syncState(FretboardSnapshot{}, 0, 0);
-            result = locked && unlocked && !menu->isEnabled() && mode->getButtonText() == "MIDI Guitar: ON" ? 0 : 1;
+            result = locked && unlocked && !menu->isEnabled() && mode->getButtonText() == juce::String::fromUTF8("MIDI 吉他: 开启") ? 0 : 1;
         }
         juce::MessageManager::getInstance()->stopDispatchLoop();
     });

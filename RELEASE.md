@@ -1,14 +1,12 @@
-# SONFORM Facet 0.4.2
+# SONFORM Facet 0.4.3
 
 Windows x64 · VST3 and standalone · [English](#english)
 
 ## 本版更新
 
-- **琴头朝左吉他视图（默认）**：**PLAYER** 界面的电吉他默认改为**琴头朝左（Headstock Left）**布局，琴体、指板、护板、拾音器、琴桥、控制面板、变调夹及指板交互区域全面镜像适配，品位数字、徽标与控件文字保持正向可读。
-- **自选朝向设置**：在 **SETTINGS → GUITAR VIEW** 新增朝向选项，支持在 **Headstock Left** 与 **Headstock Right** 之间自由切换，并随宿主工程与预设保存（加载旧工程时默认琴头朝左）。
-- **掌根闷音（Palm Mute）建模优化**：
-  - 闷音键位可响应 `Palm Mute` 旋钮 / MIDI CC 深度调节（未调节时默认深度 0.68，调节后映射为 `0.28–1.0`）；在 Sustain 键位后调高 `Palm Mute` 旋钮 / CC 可恢复连续宿主控制。
-  - 引入随拨弦力度与各弦响应变化的动态阻尼及每音微变化（减少高速连续闷音的机械重复感），优化闷音起音瞬态并在闷音扫弦下保留力度音色动态。
+- **中英双语界面与实时切换**：新增完整的简体中文界面本地化（默认显示中文），可在 **设置 → 语言（SETTINGS → LANGUAGE）** 中随时实时切换 **中文** 与 **English**，语言选择随宿主工程与预设保存（旧工程加载默认中文）。
+- **DAW 自动化参数汉化**：宿主自动化参数显示名与选项同步提供中文显示（保持原有参数 ID 不变，完全兼容历史工程）。
+- **状态条排版自适应**：优化演奏页底部状态胶囊宽度计算，确保中文标签完整显示不裁切。
 
 ## 下载与验证
 
@@ -16,7 +14,7 @@ Windows x64 · VST3 and standalone · [English](#english)
 
 - Windows x64 Release 构建通过。
 - `facet_dsp` 与 `facet_editor` 测试均通过。
-- 安装程序：`SONFORM-Facet-0.4.2-Windows-x64-Setup.exe`。
+- 安装程序：`SONFORM-Facet-0.4.3-Windows-x64-Setup.exe`。
 
 ---
 
@@ -24,11 +22,9 @@ Windows x64 · VST3 and standalone · [English](#english)
 
 ### What’s changed
 
-- **Headstock-left guitar view (default)**: The **PLAYER** view now defaults to a **Headstock Left** layout with mirrored body, neck, pickguard, pickups, bridge, control plate, capo, and interactive hit areas while keeping labels, fret numbers, and the headstock decal upright and readable.
-- **Selectable guitar orientation**: Added a **GUITAR VIEW** selector under **SETTINGS** to switch between **Headstock Left** and **Headstock Right**, saved with host projects and presets (legacy states default to Headstock Left).
-- **Palm mute modeling improvements**:
-  - The Palm Mute keyswitch now respects the `Palm Mute` knob / MIDI CC depth (defaulting to 0.68 when untouched, or `0.28–1.0` when dialed), and raising the knob / CC after a Sustain keyswitch restores continuous host control.
-  - Added velocity- and string-dependent dynamic damping with per-pluck micro-variation to avoid machine-gunning on fast muted passages, refined muted attack transients, and preserved velocity tonal color on muted strums.
+- **Bilingual UI (Chinese / English) with live switching**: Added full Simplified Chinese UI localization (defaulting to Chinese) with a **LANGUAGE / 语言** selector under **SETTINGS** to switch live between **中文** and **English**, saved with host projects and presets (legacy states default to Chinese).
+- **Localized DAW automation parameters**: Host automation parameter display names and choices are localized into Chinese while preserving all internal parameter IDs for full backward compatibility.
+- **Adaptive status strip layout**: Updated status pill sizing to measure rendered text width so Chinese labels fit cleanly without clipping.
 
 ### Build and verification
 
