@@ -11,6 +11,25 @@
 
 namespace guitar_ui
 {
+// Font families per platform. Linux/macOS lack the Windows faces; JUCE's font
+// fallback covers missing glyphs (e.g. CJK) from system fonts automatically.
+namespace fonts
+{
+#if JUCE_WINDOWS
+inline constexpr const char* ui     = "Segoe UI";
+inline constexpr const char* mono   = "Consolas";
+inline constexpr const char* script = "Segoe Script";
+#elif JUCE_MAC
+inline constexpr const char* ui     = "Helvetica Neue";
+inline constexpr const char* mono   = "Menlo";
+inline constexpr const char* script = "Snell Roundhand";
+#else
+inline constexpr const char* ui     = "Noto Sans";
+inline constexpr const char* mono   = "Noto Sans Mono";
+inline constexpr const char* script = "Z003";
+#endif
+}
+
 struct Palette
 {
     static constexpr uint32_t bgTop          = 0xfff7f6f3;
@@ -122,7 +141,7 @@ inline void drawSettingsCard(juce::Graphics& g, juce::Rectangle<float> bounds, c
     g.setColour(juce::Colour(Palette::border));
     g.drawRoundedRectangle(bounds.reduced(0.5f), 10.f, 1.f);
     g.setColour(juce::Colour(Palette::inkPrimary));
-    g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
+    g.setFont(juce::Font(juce::FontOptions(fonts::ui, 12.f, juce::Font::bold)));
     g.drawText(heading, bounds.withHeight(34.f).reduced(18.f, 0.f).toNearestInt(), juce::Justification::centredLeft);
     g.setColour(juce::Colour(Palette::border));
     g.drawHorizontalLine(static_cast<int>(bounds.getY() + 34.f), bounds.getX() + 16.f, bounds.getRight() - 16.f);
@@ -152,7 +171,7 @@ public:
     juce::Font getComboBoxFont(juce::ComboBox& combo) override
     {
         if (combo.getProperties().contains("keyswitchNote"))
-            return juce::Font(juce::FontOptions("Consolas", 13.5f, juce::Font::bold));
+            return juce::Font(juce::FontOptions(fonts::mono, 13.5f, juce::Font::bold));
         return LookAndFeel_V4::getComboBoxFont(combo);
     }
 
@@ -304,15 +323,15 @@ public:
 
         if (hasKey)
         {
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, toggled ? juce::Font::bold : juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::ui, 12.f, toggled ? juce::Font::bold : juce::Font::plain)));
             g.drawText(button.getButtonText(), area.removeFromLeft(area.getWidth() - 34), juce::Justification::centredLeft);
             g.setColour(toggled ? accent : juce::Colour(Palette::inkMuted));
-            g.setFont(juce::Font(juce::FontOptions("Consolas", 10.5f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::mono, 10.5f, juce::Font::bold)));
             g.drawText(button.getProperties()["keyLabel"].toString(), area, juce::Justification::centredRight);
         }
         else
         {
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 11.f, toggled ? juce::Font::bold : juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::ui, 11.f, toggled ? juce::Font::bold : juce::Font::plain)));
             g.drawText(button.getButtonText(), area, juce::Justification::centred);
         }
     }
@@ -340,12 +359,12 @@ public:
     {
         auto area = getLocalBounds();
         g.setColour(juce::Colour(Palette::inkSecondary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 10.f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::ui, 10.f, juce::Font::bold)));
         g.drawText(title, area.removeFromTop(16), juce::Justification::centred);
 
         auto valueBox = area.removeFromBottom(16);
         g.setColour(juce::Colour(Palette::inkPrimary));
-        g.setFont(juce::Font(juce::FontOptions("Consolas", 11.f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::mono, 11.f, juce::Font::bold)));
         g.drawText(formatValue ? formatValue(slider.getValue()) : juce::String(slider.getValue(), 2),
                    valueBox, juce::Justification::centred);
     }
@@ -502,7 +521,7 @@ private:
             g.setColour(c.withAlpha(active ? 0.90f : 0.28f));
             g.fillRect(area.reduced(1.f, 0.f));
             g.setColour(active ? juce::Colours::white : juce::Colour(Palette::inkPrimary));
-            g.setFont(juce::Font(juce::FontOptions("Consolas", 9.f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::mono, 9.f, juce::Font::bold)));
             const char* labels[] = {"DN", "UP", "OF", "HP", "SL", "SU", "PM", "TP", "AU", "S6", "S5", "S4", "S3", "S2", "S1"};
             const auto* label = holdKey ? (midiNote == holdHammerKey ? "HP*" : "SL*")
                 : midiNote == FacetKeyswitchMap::strumDownHigh ? "DN"
@@ -543,7 +562,7 @@ private:
         if (note % 12 == 0 && actionFor(note) < 0)
         {
             g.setColour(isDown ? juce::Colours::white : text);
-            g.setFont(juce::Font(juce::FontOptions("Consolas", 9.5f, juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::mono, 9.5f, juce::Font::plain)));
             g.drawText(noteName(note),
                        area.toNearestInt().removeFromBottom(14), juce::Justification::centred);
         }
@@ -1070,7 +1089,7 @@ private:
         };
         headstockPath = buildSmoothContour(kHeadstockPts, 0.35f);
         juce::GlyphArrangement lettering;
-        lettering.addLineOfText(juce::Font(juce::FontOptions("Segoe Script", 48.f, juce::Font::bold)),
+        lettering.addLineOfText(juce::Font(juce::FontOptions(fonts::script, 48.f, juce::Font::bold)),
                                 "Facet", 0.f, 0.f);
         facetDecal.clear();
         lettering.createPath(facetDecal);
@@ -1467,7 +1486,7 @@ private:
                     : tr(language, {"OPEN (0-4)", "空弦把位 (0-4)"}))
                 : tr(language, {"POS ", "把位 "}) + juce::String(startFret) + "-" + juce::String(endFret))
             + (handPosCc > 0 ? " | CC" + juce::String(handPosCc) : "");
-        const juce::Font font(juce::FontOptions("Consolas", 8.8f, juce::Font::bold));
+        const juce::Font font(juce::FontOptions(fonts::mono, 8.8f, juce::Font::bold));
         const float pillW = std::max({94.f, xRight - xLeft, juce::GlyphArrangement::getStringWidth(font, posLabel) + 12.f});
         const float cx = 0.5f * (xLeft + xRight);
         const float neckMinX = std::min(neckEndX, nutX);
@@ -1631,7 +1650,7 @@ private:
 
             const float labelY = headstockLeft ? (controlPlate.getY() - 14.f) : (controlPlate.getBottom() + 2.f);
             g.setColour(hot ? juce::Colour(Palette::amber) : juce::Colour(Palette::inkSecondary));
-            g.setFont(juce::Font(juce::FontOptions("Consolas", 8.5f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::mono, 8.5f, juce::Font::bold)));
             g.drawText(caption + " " + juce::String(juce::roundToInt(value * 100.f)),
                        juce::Rectangle<float>(cx - 24.f, labelY, 48.f, 12.f).toNearestInt(),
                        juce::Justification::centred);
@@ -1667,7 +1686,7 @@ private:
             const float labelY = headstockLeft ? (controlPlate.getY() - 14.f) : (controlPlate.getBottom() + 2.f);
             constexpr l10n::Text posNames[] = {{"BRIDGE", "琴桥"}, {"MIDDLE", "中档"}, {"NECK", "琴颈"}};
             g.setColour(hot ? juce::Colour(Palette::amber) : juce::Colour(Palette::inkSecondary));
-            g.setFont(juce::Font(juce::FontOptions("Consolas", 8.5f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::mono, 8.5f, juce::Font::bold)));
             g.drawText(tr(language, posNames[step]),
                        juce::Rectangle<float>(switchSlotRect.getCentreX() - 24.f, labelY, 48.f, 12.f).toNearestInt(),
                        juce::Justification::centred);
@@ -1677,7 +1696,7 @@ private:
     void drawFretRuler(juce::Graphics& g) const
     {
         const float yTop = neckCenterY - bodyEndHalfH - 18.f;
-        g.setFont(juce::Font(juce::FontOptions("Consolas", 8.5f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::mono, 8.5f, juce::Font::bold)));
         g.setColour(juce::Colour(Palette::inkSecondary));
         g.drawText("0", juce::Rectangle<float>(fretCenterX(0) - 8.f, yTop, 16.f, 13.f).toNearestInt(),
                    juce::Justification::centred);
@@ -1698,7 +1717,7 @@ private:
             }
             g.setColour(anyActive ? juce::Colour(Palette::amber)
                         : juce::Colour(major ? Palette::inkPrimary : Palette::inkMuted));
-            g.setFont(juce::Font(juce::FontOptions("Consolas", major || anyActive ? 9.5f : 8.2f,
+            g.setFont(juce::Font(juce::FontOptions(fonts::mono, major || anyActive ? 9.5f : 8.2f,
                                                    major || anyActive ? juce::Font::bold : juce::Font::plain)));
             g.drawText(juce::String(f),
                        juce::Rectangle<float>(cx - 10.f, yTop, 20.f, 13.f).toNearestInt(),
@@ -1860,7 +1879,7 @@ private:
             g.setColour(juce::Colour(Palette::amber));
             g.fillRoundedRectangle(tag, 3.5f);
             g.setColour(juce::Colours::white);
-            g.setFont(juce::Font(juce::FontOptions("Consolas", 8.5f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::mono, 8.5f, juce::Font::bold)));
             g.drawText(tr(language, {"CAPO ", "变调夹 "}) + juce::String(capoFret), tag.toNearestInt(), juce::Justification::centred);
         }
     }
@@ -1889,7 +1908,7 @@ private:
                         ? noteName(openNote + f, false)
                         : juce::String(f);
                     g.setColour(juce::Colours::white);
-                    g.setFont(juce::Font(juce::FontOptions("Consolas", 7.2f, juce::Font::bold)));
+                    g.setFont(juce::Font(juce::FontOptions(fonts::mono, 7.2f, juce::Font::bold)));
                     g.drawText(txt, juce::Rectangle<float>(cx - r, cy - r, r * 2.f, r * 2.f).toNearestInt(),
                                juce::Justification::centred);
                 }
@@ -1942,7 +1961,7 @@ private:
             const juce::String label = showNoteNames
                 ? noteName(midiNote, false)
                 : juce::String(sv.activeFret);
-            g.setFont(juce::Font(juce::FontOptions("Consolas", label.length() > 2 ? 7.f : 8.f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::mono, label.length() > 2 ? 7.f : 8.f, juce::Font::bold)));
             g.drawText(label, juce::Rectangle<float>(markerX - r, markerY - r, r * 2.f, r * 2.f).toNearestInt(),
                        juce::Justification::centred);
 
@@ -1953,7 +1972,7 @@ private:
                 g.setColour(juce::Colour(Palette::inkPrimary));
                 g.fillRoundedRectangle(tag, 3.f);
                 g.setColour(juce::Colour(Palette::amberSoft));
-                g.setFont(juce::Font(juce::FontOptions("Consolas", 7.8f, juce::Font::bold)));
+                g.setFont(juce::Font(juce::FontOptions(fonts::mono, 7.8f, juce::Font::bold)));
                 g.drawText(bText, tag.toNearestInt(), juce::Justification::centred);
             }
         }
@@ -2206,7 +2225,7 @@ public:
         drawSettingsCard(g, {578.f, 320.f, 594.f, 116.f}, tr(language, l10n::strum));
 
         g.setColour(juce::Colour(Palette::inkSecondary));
-        g.setFont(juce::Font(juce::FontOptions("Consolas", 10.5f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::mono, 10.5f, juce::Font::bold)));
 
         g.drawText(tr(language, l10n::articulation), 20, 52, 400, 18, juce::Justification::centredLeft);
         if (slideSlider.isVisible())
@@ -2306,15 +2325,20 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> strumTimeAttachment;
 };
 
+// GCC requires default member initializers of nested classes to only be used in
+// complete-class contexts of the enclosing class; the row tables below are static
+// member initializers, so Row must live at namespace scope to build on GCC/Clang.
+struct KeyswitchRow
+{
+    int action;
+    l10n::Text name;
+    l10n::Text behavior;
+    l10n::Text group {};
+};
+
 class KeyswitchSettings final : public juce::Component
 {
-    struct Row
-    {
-        int action;
-        l10n::Text name;
-        l10n::Text behavior;
-        l10n::Text group {};
-    };
+    using Row = KeyswitchRow;
 
     static constexpr std::array<Row, 10> techniqueRows{{
         {23, l10n::retrigger, l10n::latch, l10n::legato},
@@ -2450,7 +2474,7 @@ public:
         drawSettingsCard(g, getLocalBounds().withHeight(generalHeight).toFloat(), tr(language, {"KEYSWITCH MAP", "键位开关映射"}));
         drawSettingsCard(g, getLocalBounds().withY(strumTop).withHeight(strumHeight).toFloat(), tr(language, {"STRUM MODE KEYSWITCHES", "扫弦模式键位开关"}));
         g.setColour(juce::Colour(Palette::inkSecondary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::plain)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::ui, 12.f, juce::Font::plain)));
         g.drawText(tr(language, {"String selection applies to single notes. Assigning an occupied note swaps bindings.", "选弦仅用于单音演奏。分配已占用的音符时，两个键位开关将交换绑定。"}),
                    padding, 42, getWidth() - 2 * padding - 164, 26, juce::Justification::centredLeft);
 
@@ -2463,7 +2487,7 @@ public:
             for (const auto column : columns())
             {
                 g.setColour(juce::Colour(Palette::inkMuted));
-                g.setFont(juce::Font(juce::FontOptions("Consolas", 11.f, juce::Font::bold)));
+                g.setFont(juce::Font(juce::FontOptions(fonts::mono, 11.f, juce::Font::bold)));
                 g.drawText(tr(language, {"ACTION", "动作"}), column.getX() + 12, top + 76, 120, 20, juce::Justification::centredLeft);
                 g.drawText(tr(language, {"NOTE", "音符"}), column.getRight() - noteInset, top + 76, noteWidth, 20, juce::Justification::centred);
                 g.drawText(tr(language, {"BEHAVIOR", "触发方式"}), column.getRight() - behaviorWidth - 8, top + 76, behaviorWidth, 20, juce::Justification::centred);
@@ -2481,7 +2505,7 @@ public:
             if (row.group.en)
             {
                 g.setColour(juce::Colour(Palette::inkSecondary));
-                g.setFont(juce::Font(juce::FontOptions("Consolas", 11.f, juce::Font::bold)));
+                g.setFont(juce::Font(juce::FontOptions(fonts::mono, 11.f, juce::Font::bold)));
                 g.drawText(tr(language, row.group), x + 12, y - groupHeight, bounds.getWidth() - 24, groupHeight,
                            juce::Justification::centredLeft);
             }
@@ -2491,11 +2515,11 @@ public:
             g.setColour(juce::Colour(Palette::border));
             g.drawRoundedRectangle(bounds.toFloat().reduced(0.5f), 6.f, 1.f);
             g.setColour(juce::Colour(Palette::inkSecondary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::ui, 12.f, juce::Font::bold)));
             const int textWidth = bounds.getWidth() - noteInset - 22;
             g.drawText(rowName(row), x + 12, y, textWidth, rowHeight, juce::Justification::centredLeft);
             g.setColour(juce::Colour(Palette::inkSecondary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 11.f, juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::ui, 11.f, juce::Font::plain)));
             g.drawText(tr(language, row.behavior), bounds.getRight() - behaviorWidth - 8, y, behaviorWidth, rowHeight,
                        juce::Justification::centred);
         });
@@ -2702,11 +2726,11 @@ public:
             const auto offStr = (offset > 0 ? "+" : "") + juce::String(offset) + tr(language, l10n::semitones);
 
             g.setColour(juce::Colour(Palette::inkSecondary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::ui, 12.f, juce::Font::bold)));
             g.drawText(l10n::stringNumber(language, 6 - s), 34, static_cast<int>(y), 90, 36, juce::Justification::centredLeft);
 
             g.setColour(juce::Colour(Palette::amber));
-            g.setFont(juce::Font(juce::FontOptions("Consolas", 13.5f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::mono, 13.5f, juce::Font::bold)));
             if (capoActive)
             {
                 const juce::String capoNote = noteName(midi + capoFret);
@@ -2718,7 +2742,7 @@ public:
             }
 
             g.setColour(juce::Colour(Palette::inkMuted));
-            g.setFont(juce::Font(juce::FontOptions("Consolas", 11.f, juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::mono, 11.f, juce::Font::plain)));
             g.drawText(offStr, 255, static_cast<int>(y), 70, 36, juce::Justification::centred);
         }
 
@@ -2730,15 +2754,15 @@ public:
         g.drawRoundedRectangle(capoBox, 7.f, 1.f);
 
         g.setColour(juce::Colour(Palette::inkPrimary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::ui, 12.f, juce::Font::bold)));
         g.drawText(tr(language, l10n::physicalCapo), 34, 370, 120, 20, juce::Justification::centredLeft);
         g.setColour(juce::Colour(Palette::inkMuted));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 10.f, juce::Font::plain)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::ui, 10.f, juce::Font::plain)));
         g.drawText(capoActive ? tr(language, {"Clamped on fretboard (drag on neck)", "已夹在指板上（可沿琴颈拖动）"}) : tr(language, {"Off (hidden on guitar view)", "已关闭（吉他视图中隐藏）"}),
                    34, 390, 210, 18, juce::Justification::centredLeft);
 
         g.setColour(juce::Colour(capoActive ? Palette::amber : Palette::inkMuted));
-        g.setFont(juce::Font(juce::FontOptions("Consolas", 12.5f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::mono, 12.5f, juce::Font::bold)));
         g.drawText(l10n::fret(language, capoFret) + " (+" + juce::String(capoFret) + tr(language, l10n::semitones) + ")",
                    334, 362, 96, 54, juce::Justification::centred);
 
@@ -2760,11 +2784,11 @@ public:
             g.drawRoundedRectangle(box, 7.f, 1.f);
 
             g.setColour(juce::Colour(Palette::inkPrimary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.5f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::ui, 12.5f, juce::Font::bold)));
             g.drawText(tr(language, ccRows[static_cast<size_t>(i)].first), 614, static_cast<int>(y + 8), 270, 22, juce::Justification::centredLeft);
 
             g.setColour(juce::Colour(Palette::inkMuted));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 10.5f, juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(fonts::ui, 10.5f, juce::Font::plain)));
             g.drawText(tr(language, ccRows[static_cast<size_t>(i)].second), 614, static_cast<int>(y + 32), 290, 20, juce::Justification::centredLeft);
         }
 
@@ -2778,7 +2802,7 @@ public:
             ? tr(language, {"LAST MIDI CC RECEIVED:  CC ", "最近收到的 MIDI CC:  CC "}) + juce::String(lastSnap.lastCcNum) + "  =  " + juce::String(lastSnap.lastCcVal)
             : tr(language, {"MIDI CC MONITOR:  Send any MIDI CC to test live routing", "MIDI CC 监视: 发送任意 MIDI CC 以测试实时映射"});
         g.setColour(lastSnap.lastCcNum >= 0 ? juce::Colour(Palette::sky) : juce::Colour(Palette::inkMuted));
-        g.setFont(juce::Font(juce::FontOptions("Consolas", 10.5f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::mono, 10.5f, juce::Font::bold)));
         g.drawText(ccTxt, mon.reduced(14.f, 0.f).toNearestInt(), juce::Justification::centredLeft);
     }
 
@@ -2927,10 +2951,10 @@ public:
         playerContent.addAndMakeVisible(panicButton);
         playerContent.addAndMakeVisible(guitarStage);
         settingsContent.addAndMakeVisible(tuningCcPage);
-        midiSetupTitle.setFont(juce::Font(juce::FontOptions("Consolas", 11.f, juce::Font::bold)));
+        midiSetupTitle.setFont(juce::Font(juce::FontOptions(fonts::mono, 11.f, juce::Font::bold)));
         midiSetupTitle.setColour(juce::Label::textColourId, juce::Colour(Palette::inkSecondary));
         settingsContent.addAndMakeVisible(midiSetupTitle);
-        displaySetupTitle.setFont(juce::Font(juce::FontOptions("Consolas", 11.f, juce::Font::bold)));
+        displaySetupTitle.setFont(juce::Font(juce::FontOptions(fonts::mono, 11.f, juce::Font::bold)));
         displaySetupTitle.setColour(juce::Label::textColourId, juce::Colour(Palette::inkSecondary));
         settingsContent.addAndMakeVisible(displaySetupTitle);
         orientationChoice.onChange = [this]
@@ -3080,7 +3104,7 @@ public:
                 g.setColour(juce::Colour(Palette::amberBright));
                 g.drawRoundedRectangle(tip, 6.f, 1.1f);
                 g.setColour(juce::Colours::white);
-                g.setFont(juce::Font(juce::FontOptions("Consolas", 10.5f, juce::Font::bold)));
+                g.setFont(juce::Font(juce::FontOptions(fonts::mono, 10.5f, juce::Font::bold)));
                 g.drawText(fullText, tip.toNearestInt(), juce::Justification::centred);
             }
         }
@@ -3293,15 +3317,15 @@ private:
         g.fillRoundedRectangle(16.f, 12.f, 4.f, 24.f, 2.f);
 
         g.setColour(juce::Colour(Palette::inkPrimary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 16.f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::ui, 16.f, juce::Font::bold)));
         g.drawText(model.title, 28, 7, 300, 20, juce::Justification::centredLeft);
 
         g.setColour(juce::Colour(Palette::inkSecondary));
-        g.setFont(juce::Font(juce::FontOptions("Consolas", 9.5f, juce::Font::plain)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::mono, 9.5f, juce::Font::plain)));
         g.drawText(tr(language, {"MODAL BRIDGE ENGINE", "琴桥模态引擎"}), 28, 27, 300, 14, juce::Justification::centredLeft);
 
         g.setColour(juce::Colour(Palette::inkMuted));
-        g.setFont(juce::Font(juce::FontOptions("Consolas", 9.5f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::mono, 9.5f, juce::Font::bold)));
         g.drawText(tr(language, {"OUT", "输出"}), 1010, 10, 28, 28, juce::Justification::centredLeft);
 
         constexpr int segments = 18;
@@ -3331,7 +3355,7 @@ private:
 
         auto drawPill = [&](float x, const juce::String& prefix, const juce::String& value, uint32_t col) -> float
         {
-            const juce::Font font(juce::FontOptions("Consolas", 9.5f, juce::Font::bold));
+            const juce::Font font(juce::FontOptions(fonts::mono, 9.5f, juce::Font::bold));
             const float pw = juce::GlyphArrangement::getStringWidth(font, prefix) + 2.f;
             const float vw = juce::GlyphArrangement::getStringWidth(font, value) + 2.f;
             const float w = 8.f + pw + 8.f + vw + 8.f;
@@ -3418,7 +3442,7 @@ private:
             if (notesWidth > 40)
             {
                 g.setColour(juce::Colour(Palette::amber));
-                g.setFont(juce::Font(juce::FontOptions("Consolas", 10.f, juce::Font::bold)));
+                g.setFont(juce::Font(juce::FontOptions(fonts::mono, 10.f, juce::Font::bold)));
                 g.drawText(activeNotes, notesLeft, 468, notesWidth, 36, juce::Justification::centredRight);
             }
         }
@@ -3429,7 +3453,7 @@ private:
         const double sr = processor.getSampleRate();
         const juce::String srText = sr > 0.0 ? juce::String(sr / 1000.0, 1) + " kHz" : tr(language, {"Audio idle", "音频空闲"});
         g.setColour(juce::Colour(Palette::inkMuted));
-        g.setFont(juce::Font(juce::FontOptions("Consolas", 9.5f, juce::Font::plain)));
+        g.setFont(juce::Font(juce::FontOptions(fonts::mono, 9.5f, juce::Font::plain)));
         g.drawText(model.title + tr(language, {"  |  24 Frets  |  ", "  |  24 品  |  "}) + srText,
                    16, 598, 1168, 16, juce::Justification::centredLeft);
     }

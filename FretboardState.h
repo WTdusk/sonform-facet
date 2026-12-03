@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 // Entries are indexed by the engine's LegatoMode (also used in UI telemetry).
@@ -98,7 +99,7 @@ struct AtomicFretboardState
 
     void storeString(int index, const FretboardStringView& view) noexcept
     {
-        auto& dst = strings[static_cast<size_t>(index)];
+        auto& dst = strings[static_cast<std::size_t>(index)];
         dst.activeFret.store(view.activeFret, std::memory_order_relaxed);
         dst.slideFromFret.store(view.slideFromFret, std::memory_order_relaxed);
         dst.held.store(view.held, std::memory_order_relaxed);
@@ -111,7 +112,7 @@ struct AtomicFretboardState
     FretboardSnapshot load() const noexcept
     {
         FretboardSnapshot snap;
-        for (size_t i = 0; i < 6; ++i)
+        for (std::size_t i = 0; i < 6; ++i)
         {
             const auto& src = strings[i];
             snap.strings[i].activeFret = src.activeFret.load(std::memory_order_relaxed);

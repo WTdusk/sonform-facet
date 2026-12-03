@@ -66,6 +66,8 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 
 ## 从源码构建
 
+### Windows
+
 在 Windows x64 上准备 CMake 3.22+ 与 Visual Studio（「使用 C++ 的桌面开发」工作负载）。在仓库根目录下从开发者终端运行：
 
 ```powershell
@@ -78,6 +80,36 @@ ctest --test-dir build -C Release --output-on-failure
 - `Facet_Standalone`：`build/Facet_artefacts/Release/Standalone/SONFORM Facet.exe`。
 - 仅构建和运行 DSP 测试时，配置命令加 `-DFACET_PLUGIN=OFF`。
 - 使用 Inno Setup 6.4+ 在对应 `v<版本号>` 标签的干净源码检出中运行 `build-installer.ps1`，可生成安装程序与 `.sha256` 校验文件。
+
+### Linux
+
+在 Linux x86-64 上安装 CMake 3.22+、GCC 或 Clang（C++17）以及 JUCE 所需的系统依赖。
+
+Debian/Ubuntu：
+
+```bash
+sudo apt install build-essential cmake libasound2-dev libfreetype6-dev libfontconfig1-dev \
+    libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev
+```
+
+Fedora：
+
+```bash
+sudo dnf install gcc-c++ cmake alsa-lib-devel freetype-devel fontconfig-devel \
+    libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXcursor-devel
+```
+
+在仓库根目录下运行：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j"$(nproc)"
+ctest --test-dir build --output-on-failure
+```
+
+- `Facet_VST3`：`build/Facet_artefacts/Release/VST3/SONFORM Facet.vst3`。
+- `Facet_Standalone`：`build/Facet_artefacts/Release/Standalone/SONFORM Facet`。
+- 中文界面依赖系统 CJK 字体，最小化系统建议安装 `fonts-noto-cjk`。
 
 ## 许可
 
@@ -120,6 +152,34 @@ The UI is organized into **PLAYER** and **SETTINGS**, with a gear button on the 
 
 ### Build & License
 
+#### Windows
+
 Run the CMake commands above at the repository root with CMake 3.22+ and Visual Studio (Desktop development with C++). Pass `-DFACET_PLUGIN=OFF` to build and run DSP checks only.
+
+#### Linux
+
+On Linux x86-64, install CMake 3.22+, a C++17 compiler, and the JUCE system dependencies.
+
+Debian/Ubuntu:
+
+```bash
+sudo apt install build-essential cmake libasound2-dev libfreetype6-dev libfontconfig1-dev \
+    libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev
+```
+
+Fedora:
+
+```bash
+sudo dnf install gcc-c++ cmake alsa-lib-devel freetype-devel fontconfig-devel \
+    libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXcursor-devel
+```
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j"$(nproc)"
+ctest --test-dir build --output-on-failure
+```
+
+The VST3 bundle lands at `build/Facet_artefacts/Release/VST3/SONFORM Facet.vst3` and the standalone binary at `build/Facet_artefacts/Release/Standalone/SONFORM Facet`. On minimal installs, install `fonts-noto-cjk` for the Chinese UI.
 
 SONFORM Facet is distributed under [GNU AGPL-3.0-only](LICENSE.md). [JUCE 9.0.2](JUCE-9.0.2/LICENSE.md) is used under its AGPLv3 option, and bundled third-party code retains its respective license notices.
