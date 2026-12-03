@@ -4,10 +4,12 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 
 struct FacetMode { double amplitude, decay, stretch; };
 struct FacetAttack { short phase, gainDelta; }; // radians and linear gain offset, scaled by 10000
 #include "FacetModes.h"
+
 
 class FacetEngine
 {
@@ -57,6 +59,9 @@ private:
         double crownTarget = 0, crownMix = 0, crownLow = 0;
         std::array<std::complex<double>, 3> fretContact{};
         double contactDip = 0;
+        double rubPhase = 0, rubStep = 0, rubStepTarget = 0, rubPulseGain = 1;
+        double rubGain = 0, rubTarget = 0, rubStrength = 0, rubLow = 0, rubBand = 0;
+        std::uint32_t rubRandom = 1;
         double endLengthRatio = 1; // Target vibrating length relative to the start.
         int contactSamples = 0;
         double contactProgress = 0, contactStep = 0;
@@ -70,6 +75,16 @@ private:
         double timbre = 0;
         Articulation articulation = Articulation::hostControl;
         std::array<float, 25> pressed{}; // Per-fret velocities on a dedicated string channel.
+        float velocity = 0.8f;
+        double muteJitter = 1.0;
+        double pitchDrop = 0.0;
+        int pitchDropAge = 0;
+        double pickNoiseGain = 0.0, pickNoiseLow = 0.0, pickNoiseBand = 0.0;
+        double voiceOnsetStep = 1.0;
+        uint64_t lastPluckSample = 0;
+        bool upstroke = false;
+        uint8_t lastAttackIndex = 0;
+        std::uint32_t pluckRandom = 1;
         double envelope = 0;
         int remaining = 0, age = 0, segment = 0, boundary = 0;
         const short (*contour)[12] = nullptr;
@@ -89,6 +104,7 @@ private:
     std::array<int, 6> openMidi{41, 45, 48, 55, 60, 64};
     double rate = 48000, release = 1, retriggerDecay = 1;
     double attackDecay = 1, pullDecay = 1, onsetStep = 1, timbreStep = 1;
+    double pitchDropDecay = 1, pickNoiseDecay = 1, pickNoiseHpStep = 0, pickNoiseLpStep = 0;
     double crownFilterStep = 1, crownMixStep = 1, contactRecovery = 1;
     std::array<double, std::tuple_size_v<decltype(Voice::modes)>> risingCrownShape{};
     std::array<std::complex<double>, 3> fretContactStep{};
@@ -101,6 +117,7 @@ private:
     struct LastMelodyNote { int string = -1; uint64_t sample = 0; };
     std::array<LastMelodyNote, lastInputChannel> lastMelody{};
     uint64_t sampleClock = 0;
+    double rubHighPassStep = 0, rubLowPassStep = 0;
     LegatoMode legato = LegatoMode::hammerPull;
     struct LegatoHold { uint64_t order = 0; float duration = 0; };
     std::array<std::array<LegatoHold, 2>, lastInputChannel> legatoHolds{};
@@ -125,6 +142,7 @@ private:
 
     LegatoMode effectiveLegato() const noexcept
     {
+        if (strumEnabled) return LegatoMode::off;
         return heldLegatoKey == holdHammerKey ? LegatoMode::hammerPull
              : heldLegatoKey == holdSlideKey ? LegatoMode::slide : legato;
     }
@@ -132,12 +150,19 @@ private:
     {
         int note = -1, channel = 0, delay = 0;
         float velocity = 0;
+        bool upstroke = false;
     };
     std::array<std::array<float, 128>, 7> chord{};
     std::array<StrumNote, 6> stroke{};
     bool strumEnabled = false;
+    Articulation strumArticulation = Articulation::hostControl;
     float strumMs = 32.f;
     int strumRange = 0;
+
+    Articulation effectiveArticulation() const noexcept
+    {
+        return strumEnabled ? strumArticulation : selected;
+    }
 
     int fretCost(int fret) const noexcept
     {
@@ -204,6 +229,8 @@ private:
         });
         stroke = {};
         const double spacing = rate * .001 * strumMs / 5;
+        // Keep soft sweeps light and give hard strokes more excitation headroom.
+        const float drive = velocity * (1.f + .75f * velocity * velocity);
         for (int distance = 0; distance <= high - low; ++distance)
         {
             const int s = upstroke ? high - distance : low + distance;
@@ -212,9 +239,9 @@ private:
             if (voices[s].note != note || voices[s].channel != channel)
                 voices[s].held = false;
             if (note < 0) continue;
-            const float touch = .85f + .15f * chord[channel - 1][note];
+            const float touch = .70f + .30f * chord[channel - 1][note];
             const float accent = 1.f - .055f * distance;
-            stroke[s] = {note, channel, static_cast<int>(std::lround(distance * spacing)), velocity * touch * accent};
+            stroke[s] = {note, channel, static_cast<int>(std::lround(distance * spacing)), drive * touch * accent, upstroke};
         }
     }
 
@@ -228,17 +255,54 @@ private:
                 pending = {};
     }
 
+    static double nextSignedRandom(std::uint32_t& state) noexcept
+    {
+        if (state == 0) state = 0x6d2b79f5u;
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return static_cast<double>(state >> 8) / 8388608.0 - 1.0;
+    }
+
+    double effectiveMuteDepth(const Voice& v) const noexcept
+    {
+        if (v.articulation == Articulation::tapping || v.articulation == Articulation::sustain)
+            return 0.0;
+        if (v.articulation == Articulation::palmMute)
+            return mute > 0.001f ? 0.28 + 0.72 * static_cast<double>(mute) : 0.68;
+        return static_cast<double>(mute);
+    }
+
     void tune(Voice& v)
     {
-        for (auto& mode : v.modes)
+        const int s = static_cast<int>(&v - voices.data());
+        const double bend = bendFor(v) * (1.0 + v.pitchDrop);
+        const double muteDepth = effectiveMuteDepth(v);
+        const double velOpen = std::clamp((static_cast<double>(v.velocity) - 0.30) / 0.70, 0.0, 1.0);
+        // Stronger picks briefly push against the palm edge, opening decay and bite.
+        const double dynMute = muteDepth > 0.0
+            ? std::clamp(muteDepth * (1.12 - 0.32 * velOpen) * v.muteJitter, 0.0, 1.25)
+            : 0.0;
+        const double stringScale = 1.0 - 0.18 * (static_cast<double>(s) / 5.0);
+        const double baseMuteDamp = dynMute > 0.0 ? (5.5 + 11.5 * dynMute) * stringScale : 0.0;
+
+        for (size_t h = 0; h < v.modes.size(); ++h)
         {
-            const double hz = mode.frequency * bendFor(v);
+            auto& mode = v.modes[h];
+            const double hz = mode.frequency * bend;
             // Bridge contact leaves a pitched thump after the bright pick transient.
             double damping = mode.decay;
-            if (v.articulation == Articulation::palmMute)
-                damping += 16 + .035 * hz;
-            else if (v.articulation == Articulation::hostControl)
-                damping += mute * (10 + .008 * hz);
+            // Ease the decay of the ringing fundamental and low partials during travel.
+            if (v.slideLength > 0 && hz < 1400.)
+                damping *= 1. - .80 * std::clamp((1400. - hz) / 900., 0., 1.)
+                                      * std::min(1., v.slideAge / (.050 * rate));
+            if (dynMute > 0.0)
+            {
+                // Harmonic-order + saturating frequency damping preserves low-string chug
+                // and keeps upper-register fundamentals from collapsing into dry clicks.
+                const double freqTerm = 0.011 * hz / (1.0 + hz / 2800.0);
+                damping += baseMuteDamp + dynMute * (4.2 * static_cast<double>(h) + freqTerm);
+            }
             if (v.expressive)
             {
                 const float pressure = std::min(1.f, v.expression.pressure + zoneExpression.pressure);
@@ -302,6 +366,10 @@ private:
     void changeFret(Voice& v, int string, int note, float velocity)
     {
         v.articulation = selected;
+        v.velocity = std::clamp(velocity, 0.05f, 1.f);
+        v.pitchDrop = 0.0;
+        v.pitchDropAge = 0;
+        v.pickNoiseGain = 0.0;
         const bool tapping = selected == Articulation::tapping;
         const int baseOpen = openMidi[static_cast<size_t>(string)];
         const int minPlayable = baseOpen + capoFret;
@@ -338,6 +406,15 @@ private:
                 mode.decay = fretDecay(target.decay, string, playedFret);
             }
             // An interrupted gesture starts at the current contact, including mid-transfer.
+            v.rubStrength = (string < 3 ? .033 : .009) * std::clamp(double(velocity), 0., 1.);
+            if (v.rubGain == 0.)
+            {
+                v.rubPhase = v.rubStep = v.rubStepTarget = v.rubTarget = 0.;
+                v.rubLow = v.rubBand = 0.;
+                v.rubPulseGain = 1.;
+                // Seed each new gesture deterministically. Interrupted slides keep their state.
+                v.rubRandom = (std::uint32_t(sampleClock) ^ (0x9e3779b9u * (string + 1))) | 1u;
+            }
             v.fingerStart = v.fingerNote = v.slideLength ? v.fingerNote : v.note;
             v.soundingStart = v.soundingNote = v.slideLength ? v.soundingNote : v.note;
             v.endLengthRatio = std::exp2((v.fingerStart - note) / 12.);
@@ -498,7 +575,7 @@ public:
         legato = static_cast<LegatoMode>(m);
         slideMs = (m >= 2) ? std::clamp(customSlideMs, 40.f, 320.f) : 0.f;
     }
-    int activeArticulation() const noexcept { return static_cast<int>(selected); }
+    int activeArticulation() const noexcept { return static_cast<int>(effectiveArticulation()); }
     int baseLegatoMode() const noexcept { return static_cast<int>(legato); }
     int activeLegatoMode() const noexcept { return static_cast<int>(effectiveLegato()); }
     int activeHoldLegatoKey() const noexcept { return heldLegatoKey; }
@@ -544,10 +621,35 @@ public:
         }
         return out;
     }
-    void reset() { lastMelody = {}; sampleClock = 0; lockedString = -1; voices = {}; chord = {}; stroke = {}; bends.fill(1); wheelValues.fill(8192); zoneExpression = {}; slideMs = 0; selected = Articulation::hostControl; legato = LegatoMode::hammerPull; legatoHolds = {}; legatoHoldOrder = 0; updateLegatoHold(); }
+    void reset()
+    {
+        lastMelody = {};
+        sampleClock = 0;
+        lockedString = -1;
+        voices = {};
+        for (size_t s = 0; s < voices.size(); ++s)
+        {
+            voices[s].pluckRandom = (0x9e3779b9u * static_cast<std::uint32_t>(s + 1) + 0x7f4a7c15u) | 1u;
+            voices[s].voiceOnsetStep = onsetStep;
+        }
+        chord = {};
+        stroke = {};
+        strumArticulation = Articulation::hostControl;
+        bends.fill(1);
+        wheelValues.fill(8192);
+        zoneExpression = {};
+        slideMs = 0;
+        selected = Articulation::hostControl;
+        legato = LegatoMode::hammerPull;
+        legatoHolds = {};
+        legatoHoldOrder = 0;
+        updateLegatoHold();
+    }
     void prepare(double sampleRate)
     {
         rate = sampleRate;
+        rubHighPassStep = -std::expm1(-2. * 3.141592653589793 * 1350. / rate);
+        rubLowPassStep = -std::expm1(-2. * 3.141592653589793 * std::min(7600., .22 * rate) / rate);
         constexpr double crownOffset = 1. - .9438743126816935;
         for (size_t h = 0; h < risingCrownShape.size(); ++h)
             risingCrownShape[h] = std::sin(3.141592653589793 * (h + 1) * crownOffset);
@@ -581,14 +683,28 @@ public:
         onsetStep = 1 / (.001 * rate);
         retriggerDecay = std::exp(-1 / (.0015 * rate));
         timbreStep = 1 - std::exp(-1 / (.008 * rate));
+        pitchDropDecay = std::exp(-16. / (.018 * rate));
+        pickNoiseDecay = std::exp(-1. / (.0042 * rate));
+        pickNoiseHpStep = -std::expm1(-2. * 3.141592653589793 * 950. / rate);
+        pickNoiseLpStep = -std::expm1(-2. * 3.141592653589793 * std::min(4600., .20 * rate) / rate);
         reset();
     }
     void setMute(float amount)
     {
+        amount = std::clamp(amount, 0.f, 1.f);
         if (amount == mute) return;
+        const float previous = mute;
         mute = amount;
+        // Turning the Palm Mute knob/CC up after a Sustain keyswitch restores continuous host control.
+        if (amount > 0.01f && previous <= 0.01f)
+        {
+            auto& active = strumEnabled ? strumArticulation : selected;
+            if (active == Articulation::sustain)
+                active = Articulation::hostControl;
+        }
         for (auto& v : voices)
-            if (v.note >= 0 && v.articulation == Articulation::hostControl) tune(v);
+            if (v.note >= 0 && (v.articulation == Articulation::hostControl || v.articulation == Articulation::palmMute))
+                tune(v);
     }
     void setBendRange(int semitones)
     {
@@ -734,6 +850,8 @@ public:
         for (int channel = 1; channel <= 16; ++channel) off(channel, -1);
         chord = {};
         stroke = {};
+        if (enabled)
+            strumArticulation = selected == Articulation::tapping ? Articulation::sustain : selected;
         strumEnabled = enabled;
     }
     bool isStrumming() const noexcept { return strumEnabled; }
@@ -752,7 +870,8 @@ public:
             if (strumEnabled && !midiGuitar) startStrum(note == strumUpNote, velocity, strumRange);
             return -1;
         }
-        if (strumEnabled && !midiGuitar && (!interpretKeyswitch || (note >= 36 && legatoForKey(note) < 0)))
+        if (interpretKeyswitch && strumEnabled && isSingleNoteKeyswitch(note)) return -1;
+        if (strumEnabled && !midiGuitar && (!interpretKeyswitch || note >= 36))
         {
             if (channel >= 1 && channel <= 7)
                 chord[channel - 1][note] = velocity;
@@ -775,9 +894,10 @@ public:
 
     int on(int channel, int note, float velocity, int target = -2, bool interpretKeyswitch = true)
     {
+        if (interpretKeyswitch && strumEnabled && isSingleNoteKeyswitch(note)) return -1;
         if (interpretKeyswitch && isHoldLegatoKey(note))
         {
-            if (!strumEnabled && channel >= 1 && channel <= static_cast<int>(legatoHolds.size()))
+            if (channel >= 1 && channel <= static_cast<int>(legatoHolds.size()))
             {
                 auto& hold = legatoHolds[static_cast<size_t>(channel - 1)][note == holdHammerKey ? 0 : 1];
                 hold = {++legatoHoldOrder, note == holdSlideKey
@@ -796,7 +916,8 @@ public:
         if (interpretKeyswitch && note >= 26 && note <= 28)
         {
             constexpr Articulation techniques[] = {Articulation::sustain, Articulation::palmMute, Articulation::tapping};
-            selected = techniques[note - 26];
+            auto& articulation = strumEnabled ? strumArticulation : selected;
+            articulation = techniques[note - 26];
             return -1;
         }
         if (const int mode = legatoForKey(note); interpretKeyswitch && mode >= 0)
@@ -852,12 +973,24 @@ public:
 
 private:
     void pluck(int string, int channel, int note, float velocity, Articulation articulation,
-               const Expression* expression = nullptr)
+               const Expression* expression = nullptr, int forcedStroke = -1)
     {
         auto& v = voices[string];
+        const bool samePitchRetrigger = v.note == note && v.envelope > 0.01;
+        std::array<std::complex<double>, 4> carryWaves{};
+        if (samePitchRetrigger)
+        {
+            const double carryBase = v.envelope * v.onsetGain * v.sustainGain;
+            for (size_t h = 0; h < carryWaves.size(); ++h)
+            {
+                const double gain = h < v.contourGain.size() ? carryBase * v.contourGain[h] : carryBase;
+                carryWaves[h] = v.modes[h].wave * gain;
+            }
+        }
         v.slideLength = 0;
         v.crownTarget = v.crownMix = v.crownLow = 0;
         v.fretContact = {};
+        v.rubGain = v.rubTarget = v.rubStepTarget = 0.;
         v.contactDip = 0;
         v.slideFromNote = -1;
         v.contactSamples = 0;
@@ -866,6 +999,7 @@ private:
         v.channel = channel;
         v.held = true;
         v.pedalHeld = false;
+        v.velocity = std::clamp(velocity, 0.05f, 1.f);
         v.expressive = expression != nullptr;
         if (expression != nullptr)
         {
@@ -878,9 +1012,40 @@ private:
         const int playedFret = note - openMidi[string];
         const int fret = std::min(playedFret, 5);
         const double upperGain = std::pow(10., response[string].brightness * fittedDistance(playedFret) / 20.);
-        const auto& attack = facetAttacks[string][fret][v.nextPluck++ % 4];
+
+        // Break the deterministic 4-step round-robin cycle and add alternate-picking direction.
+        if (forcedStroke >= 0)
+            v.upstroke = forcedStroke != 0;
+        else
+        {
+            const uint64_t sinceLast = sampleClock >= v.lastPluckSample ? sampleClock - v.lastPluckSample : 0;
+            v.upstroke = (v.lastPluckSample > 0 && sinceLast < static_cast<uint64_t>(rate * 0.35)) ? !v.upstroke : false;
+        }
+        v.lastPluckSample = sampleClock;
+
+        const double rAttack = nextSignedRandom(v.pluckRandom);
+        const double rPos = nextSignedRandom(v.pluckRandom);
+        const double rPalm = nextSignedRandom(v.pluckRandom);
+        const double rOnset = nextSignedRandom(v.pluckRandom);
+        const int attackOffset = 1 + static_cast<int>(std::floor((rAttack + 1.0) * 1.5)) % 3;
+        v.lastAttackIndex = static_cast<uint8_t>((v.lastAttackIndex + attackOffset) & 3);
+        const auto& attack = facetAttacks[string][fret][v.lastAttackIndex];
+        ++v.nextPluck;
+
+        const double muteDepth = effectiveMuteDepth(v);
+        const double velNorm = std::clamp(static_cast<double>(velocity), 0.05, 1.0);
+        const double velOpen = std::clamp((velNorm - 0.30) / 0.70, 0.0, 1.0);
+        const double strokeSign = v.upstroke ? 1.0 : -1.0;
+
+        // Per-pluck palm pressure & onset micro-variation prevents machine-gunning on fast mutes.
+        v.muteJitter = 1.0 + (0.085 * rPalm - 0.035 * strokeSign);
+        const double onsetMs = std::clamp(1.05 - 0.30 * velOpen + (0.18 + 0.25 * muteDepth) * rOnset
+                                          - 0.06 * strokeSign, 0.55, 1.85);
+        v.voiceOnsetStep = 1.0 / (onsetMs * 0.001 * rate);
+
         v.attackMix = 1;
-        v.attackFall = attackDecay;
+        const double attackSeconds = muteDepth > 0.01 ? (0.024 - 0.011 * muteDepth * (1.0 - 0.35 * velOpen)) : 0.028;
+        v.attackFall = std::exp(-1.0 / (attackSeconds * rate));
         v.onsetGain = 0;
         v.age = v.segment = 0;
         v.boundary = static_cast<int>(std::lround(facetEnvelopeTimes[0] * rate));
@@ -893,13 +1058,43 @@ private:
         v.sustainGain = 1;
         v.gainStep = 0;
         double fundamental = 440 * std::exp2((note - 69) / 12.0);
-        const double logVelocity = std::log(std::max(.2f, velocity));
+        // The fitted spectral curve is calibrated for normalized MIDI velocity.
+        const double logVelocity = std::log(std::clamp(velocity, .2f, 1.f));
         const bool tapping = articulation == Articulation::tapping;
+        // Preserve the fitted tone around medium picking and widen the colour range
+        // on either side. Keep velocity colour active on muted strums too.
+        const double pickColour = (strumEnabled && muteDepth <= 0.01) ? 0. : std::clamp(velocity, 0.f, 1.f) - .65;
         if (tapping)
         {
             v.boundary = v.contourBoundary = -1;
             v.contourGain.fill(1);
+            v.pitchDrop = 0.0;
+            v.pitchDropAge = 0;
+            v.pickNoiseGain = 0.0;
         }
+        else
+        {
+            // Heavy muted picks briefly stretch string tension (pitched chug impact).
+            const double stringWeight = string < 3 ? (1.0 - 0.18 * string) : 0.35;
+            v.pitchDrop = muteDepth > 0.01
+                ? muteDepth * (0.002 + 0.013 * velOpen * velOpen) * stringWeight * (1.0 + 0.15 * rPalm)
+                : 0.0;
+            v.pitchDropAge = 0;
+            // Subtle band-limited pick contact transient on muted strokes (scales super-linearly with velocity).
+            v.pickNoiseGain = muteDepth > 0.01
+                ? muteDepth * velNorm * (0.004 + 0.044 * velOpen * velOpen) * (string < 3 ? 1.0 : 0.65)
+                  * (1.0 + 0.18 * strokeSign + 0.15 * rPos)
+                : 0.0;
+            v.pickNoiseLow = v.pickNoiseBand = 0.0;
+        }
+
+        // Physical pick-point comb shift (radians per harmonic) for organic per-pluck variation.
+        const double combShift = (0.075 + 0.105 * muteDepth) * rPos + (0.045 + 0.040 * muteDepth) * strokeSign;
+        const double combDepth = 0.10 + 0.18 * muteDepth;
+        const double woundWeight = string < 3 ? 1.0 : 0.45;
+        const double basePhaseShift = muteDepth > 0.01 ? (0.45 * nextSignedRandom(v.pluckRandom) + 0.18 * strokeSign) : 0.0;
+        const double phaseJitterScale = 0.08 + 0.30 * muteDepth;
+
         double referencePower = 0, shapedPower = 0;
         for (int h = 0; h < 48; ++h)
         {
@@ -915,17 +1110,56 @@ private:
                 mode.attackDelta = 0;
                 continue;
             }
-            const double amplitude = (h >= 3 ? upperGain : 1.) * fit.amplitude * std::exp(facetVelocitySlopes[string][h] * logVelocity);
+            const double highPartial = static_cast<double>(h) / (h + 5.);
+            const double spectralTilt = 3. * pickColour * highPartial;
+            double amplitude = (h >= 3 ? upperGain : 1.) * fit.amplitude
+                * std::exp(facetVelocitySlopes[string][h] * logVelocity + spectralTilt);
+            // Pick-point comb micro-variation + subtle upstroke brightness tilt.
+            const double comb = 1.0 + combDepth * std::cos(static_cast<double>(h + 1) * combShift + 0.6 * rAttack);
+            const double strokeTilt = 1.0 + strokeSign * (0.04 + 0.06 * muteDepth) * (highPartial - 0.35);
+            amplitude *= std::max(0.45, comb) * strokeTilt;
+
+            if (muteDepth > 0.01)
+            {
+                // Palm flesh absorbs extreme high-frequency onset glare; harder picks push through.
+                const double highCut = std::exp(-muteDepth * (1.45 - 0.85 * velOpen) * (static_cast<double>(h) / (h + 3.5)));
+                // Bridge-palm coupling emphasizes low-mid chest thump (chug) on wound strings.
+                const double thumpDist = (mode.frequency - 175.0) / 140.0;
+                const double thump = 1.0 + muteDepth * (0.42 + 0.38 * velOpen) * woundWeight
+                                         * std::exp(-0.5 * thumpDist * thumpDist);
+                amplitude *= highCut * thump;
+            }
+
             referencePower += fit.amplitude * fit.amplitude;
             shapedPower += amplitude * amplitude;
-            mode.wave = std::polar(amplitude, attack[h].phase * .0001);
-            mode.attackDelta = attack[h].gainDelta * .0001;
+            const double phaseJitter = basePhaseShift + phaseJitterScale * (0.25 + 0.75 * highPartial) * nextSignedRandom(v.pluckRandom);
+            mode.wave = std::polar(amplitude, attack[h].phase * .0001 + phaseJitter);
+            double attackDelta = attack[h].gainDelta * .0001 + .4 * pickColour * highPartial;
+            if (muteDepth > 0.01)
+            {
+                // Muted pick bite focuses in 1..3.5 kHz and scales strongly with velocity.
+                const double biteBand = std::clamp((mode.frequency - 700.0) / 1400.0, 0.0, 1.0)
+                                      * std::clamp((5200.0 - mode.frequency) / 2200.0, 0.0, 1.0);
+                attackDelta = attackDelta * (1.0 - 0.45 * muteDepth)
+                            + muteDepth * (0.35 + 1.15 * velOpen) * biteBand * (1.0 + 0.15 * strokeSign);
+            }
+            mode.attackDelta = attackDelta;
         }
-        // MIDI velocity sets excitation energy independently of its spectral shape.
-        if (!tapping)
+        // MIDI velocity sets excitation energy independently of its spectral shape,
+        // while keeping part of the natural acoustic absorption under heavy palm muting.
+        if (!tapping && shapedPower > 0.0)
         {
-            const double level = velocity * std::sqrt(referencePower / shapedPower);
+            const double normGain = std::sqrt(referencePower / shapedPower);
+            const double muteAbsorb = 1.0 - muteDepth * (0.24 - 0.18 * velOpen);
+            const double level = velocity * (1.0 + (normGain - 1.0) * (1.0 - 0.35 * muteDepth)) * muteAbsorb;
             for (auto& mode : v.modes) mode.wave *= level;
+            if (samePitchRetrigger)
+            {
+                // Retain a small fraction of ringing low-partial motion across fast retriggers.
+                const double carryMix = muteDepth > 0.01 ? 0.16 : 0.08;
+                for (size_t h = 0; h < carryWaves.size(); ++h)
+                    v.modes[h].wave += carryWaves[h] * (carryMix / (1.0 + 0.5 * static_cast<double>(h)));
+            }
         }
         tune(v);
     }
@@ -945,8 +1179,8 @@ public:
                     auto& voice = voices[s];
                     voice.dedicated = false;
                     voice.pressed.fill(0);
-                    const auto articulation = selected == Articulation::tapping ? Articulation::sustain : selected;
-                    pluck(s, pending.channel, pending.note, pending.velocity, articulation);
+                    pluck(s, pending.channel, pending.note, pending.velocity, effectiveArticulation(),
+                          nullptr, pending.upstroke ? 1 : 0);
                 }
                 pending = {};
             }
@@ -954,6 +1188,15 @@ public:
         for (auto& v : voices)
         {
             if (v.note < 0) continue;
+            if (v.pitchDrop > 1.e-5)
+            {
+                if (++v.pitchDropAge % 16 == 0)
+                {
+                    v.pitchDrop *= pitchDropDecay;
+                    if (v.pitchDrop <= 1.e-5) v.pitchDrop = 0.0;
+                    tune(v);
+                }
+            }
             if (v.slideLength > 0)
             {
                 ++v.slideAge;
@@ -989,10 +1232,21 @@ public:
                     const int s = static_cast<int>(&v - voices.data());
                     const double fretNumber = lower - openMidi[s];
                     const double crowns = std::floor(previousFinger + .5) - std::floor(v.fingerNote + .5);
+                    const int elapsed = v.slideAge % 16 ? v.slideAge % 16 : 16;
+                    const double speed = std::abs(v.fingerNote - previousFinger) * rate / elapsed;
+                    const double motion = speed / (speed + 15.);
+                    v.rubTarget = v.rubStrength * motion;
+                    // Convert the change in vibrating length to travel along the 25.5-inch scale.
+                    constexpr double scaleMetres = .6477;
+                    constexpr double windingPitchMetres[] = {.00028, .00023, .00018};
+                    if (s < 3)
+                    {
+                        const double travel = scaleMetres * std::abs(std::exp2((openMidi[s] - previousFinger) / 12.)
+                                                                   - std::exp2((openMidi[s] - v.fingerNote) / 12.));
+                        v.rubStepTarget = travel / (elapsed * windingPitchMetres[s]);
+                    }
                     if (crowns != 0.)
                     {
-                        const int elapsed = v.slideAge % 16 ? v.slideAge % 16 : 16;
-                        const double speed = std::abs(v.fingerNote - previousFinger) * rate / elapsed;
                         if (v.note < v.fingerStart && crowns > 0.)
                             exciteFretContact(v, s, crowns, speed);
                         else if (v.note > v.fingerStart && crowns < 0.)
@@ -1028,8 +1282,8 @@ public:
                         mode.neckDelta = neckWeights[s][lo][h] + (fret - lo) * (neckWeights[s][hi][h] - neckWeights[s][lo][h]);
                         mode.frequency = pitchRatio * (mode.slideStart + t * (mode.slideTarget / fullRatio - mode.slideStart));
                     }
-                    tune(v);
                     if (v.slideAge == v.slideLength) v.slideLength = 0;
+                    tune(v);
                 }
             }
             double signal = 0;
@@ -1088,6 +1342,49 @@ public:
                 v.fretContact[i] *= fretContactStep[i];
             }
             v.lastSignal = signal * v.onsetGain * v.envelope * v.sustainGain + v.retriggerTail;
+            if (v.pickNoiseGain > 1.e-6)
+            {
+                const double n = nextSignedRandom(v.pluckRandom);
+                v.pickNoiseLow += pickNoiseHpStep * (n - v.pickNoiseLow);
+                v.pickNoiseBand += pickNoiseLpStep * (n - v.pickNoiseLow - v.pickNoiseBand);
+                v.lastSignal += v.pickNoiseBand * v.pickNoiseGain * v.envelope;
+                v.pickNoiseGain *= pickNoiseDecay;
+            }
+            else v.pickNoiseGain = 0.0;
+            const double rubTarget = v.slideLength && v.held ? v.rubTarget : 0.;
+            if (rubTarget > 0. || v.rubGain > 1.e-8)
+            {
+                v.rubGain += crownMixStep * (rubTarget - v.rubGain);
+                v.rubRandom ^= v.rubRandom << 13;
+                v.rubRandom ^= v.rubRandom >> 17;
+                v.rubRandom ^= v.rubRandom << 5;
+                const double noise = double(v.rubRandom >> 8) / 8388608. - 1.;
+                const bool wound = (&v - voices.data()) < 3;
+                double excitation = (wound ? .50 : .62) * noise;
+                if (wound)
+                {
+                    v.rubStep += crownMixStep * (v.rubStepTarget - v.rubStep);
+                    // Round the contact pulse at audio rate and fade it into broadband
+                    // friction when the winding rate approaches the sampling limit.
+                    const double step = std::min(.24, v.rubStep);
+                    const double pulseMix = std::clamp((.24 - v.rubStep) / .12, 0., 1.);
+                    v.rubPhase += step;
+                    if (v.rubPhase >= 1.)
+                    {
+                        v.rubPhase -= 1.;
+                        v.rubPulseGain = 1. + .35 * noise;
+                    }
+                    const double width = .16 + step;
+                    const double distance = std::min(v.rubPhase, 1. - v.rubPhase);
+                    const double pulse = std::max(0., 1. - distance / width);
+                    excitation += .90 * pulseMix * v.rubPulseGain * pulse * pulse * (3. - 2. * pulse);
+                }
+                v.rubLow += rubHighPassStep * (excitation - v.rubLow);
+                v.rubBand += rubLowPassStep * (excitation - v.rubLow - v.rubBand);
+                constexpr double slideRubMix = .2511886432; // -12 dB relative to the original friction model.
+                v.lastSignal += slideRubMix * v.rubBand * v.rubGain * v.envelope;
+            }
+            else v.rubGain = 0.;
             if (v.contactSamples > 0)
             {
                 double ringing = 0;
@@ -1101,7 +1398,7 @@ public:
                 v.onsetGain = v.contactProgress * v.contactProgress * (3 - 2 * v.contactProgress);
                 if (--v.contactSamples == 0) v.onsetGain = 1;
             }
-            else v.onsetGain = std::min(1.0, v.onsetGain + onsetStep);
+            else v.onsetGain = std::min(1.0, v.onsetGain + v.voiceOnsetStep);
             sum += v.lastSignal;
             v.attackMix *= v.attackFall;
             v.retriggerTail *= retriggerDecay;

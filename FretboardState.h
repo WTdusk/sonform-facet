@@ -23,6 +23,12 @@ inline int legatoForKey(int note) noexcept
 inline constexpr int strumDownNote = 21;
 inline constexpr int strumUpNote = 22;
 
+inline constexpr bool isSingleNoteKeyswitch(int action) noexcept
+{
+    return (action >= holdHammerKey && action <= 20) || (action >= 23 && action <= 25)
+        || (action >= 28 && action <= 35) || action == 120;
+}
+
 // Internal string indices run from the lowest string (0) to the highest (5).
 inline int midiGuitarString(int channel, bool lowStringFirst) noexcept
 {

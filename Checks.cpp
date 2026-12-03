@@ -1,6 +1,7 @@
 #include "FacetEngine.h"
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 
 static void require(bool condition, const char* message)
 {
@@ -257,7 +258,27 @@ static void checkMomentaryLegato()
     guitar.inputNote(2, holdSlideKey, .8f, false);
     guitar.setStrum(true, 32.f);
     guitar.inputNote(1, holdSlideKey, .8f, false);
-    require(guitar.activeLegatoMode() == 0, "Strum mode keeps the original C#0 stroke mapping");
+    require(guitar.activeLegatoMode() == 0, "Strum mode keeps the MIDI 13 stroke mapping");
+
+    guitar.setStrum(false, 32.f);
+    guitar.setLegatoMode(2, 190.f);
+    guitar.inputNote(1, 28, .8f, false); // Tapping in single-note mode.
+    guitar.inputNote(1, 34, .8f, false); // Lock a string before entering strum mode.
+    guitar.setStrum(true, 32.f);
+    require(guitar.activeLegatoMode() == 0 && guitar.activeArticulation() == 1,
+            "Strum suspends single-note techniques");
+    guitar.inputNote(1, 27, .8f, false);
+    guitar.inputNote(1, 28, .8f, false);
+    guitar.inputNote(1, 24, .8f, false);
+    guitar.inputNote(1, 35, .8f, false);
+    require(guitar.activeLegatoMode() == 0 && guitar.activeArticulation() == 2 && guitar.selectedString() == 4,
+            "Strum suppresses single-note articulations but remembers string selection");
+    guitar.setStrum(false, 32.f);
+    require(guitar.selectedString() == 4, "Returning to single notes restores the previous string lock");
+    guitar.inputNote(1, 29, .8f, false);
+    require(guitar.selectedString() == -1, "Automatic string selection clears the lock");
+    require(guitar.activeLegatoMode() == 2 && guitar.activeArticulation() == 3 && guitar.activeSlideMs() == 190.f,
+            "Returning to single notes restores tapping and legato");
 }
 
 static void checkFacetCapo()
@@ -308,6 +329,103 @@ static void checkFacetCapo()
     require(guitar.mpeNoteOn(2, 44, .8f, expr) == 0 && guitar.stringView(0).activeFret == 3, "MPE at capo accepted");
 }
 
+static void checkFacetPalmMute()
+{
+    auto renderWindow = [](FacetEngine& g, int samples)
+    {
+        std::vector<float> out(static_cast<size_t>(samples));
+        for (int i = 0; i < samples; ++i) out[static_cast<size_t>(i)] = g.tick();
+        return out;
+    };
+    auto rmsRange = [](const std::vector<float>& buf, int start, int end)
+    {
+        double sum = 0.0;
+        for (int i = start; i < end; ++i) sum += static_cast<double>(buf[i]) * buf[i];
+        return std::sqrt(sum / std::max(1, end - start));
+    };
+    auto diffRatio = [](const std::vector<float>& buf, int start, int end)
+    {
+        double diffSum = 0.0, sigSum = 1.e-12;
+        for (int i = start + 1; i < end; ++i)
+        {
+            const double d = static_cast<double>(buf[i]) - buf[i - 1];
+            diffSum += d * d;
+            sigSum += static_cast<double>(buf[i]) * buf[i];
+        }
+        return std::sqrt(diffSum / sigSum);
+    };
+    auto normalizedCorr = [](const std::vector<float>& a, const std::vector<float>& b, int n)
+    {
+        double dot = 0.0, na = 1.e-12, nb = 1.e-12;
+        for (int i = 0; i < n; ++i)
+        {
+            dot += static_cast<double>(a[i]) * b[i];
+            na += static_cast<double>(a[i]) * a[i];
+            nb += static_cast<double>(b[i]) * b[i];
+        }
+        return dot / std::sqrt(na * nb);
+    };
+
+    // 1. Palm Mute keyswitch respects mute depth knob/CC and Sustain -> knob restores hostControl.
+    FacetEngine loose, tight;
+    loose.prepare(48000);
+    tight.prepare(48000);
+    loose.inputNote(1, 27, .8f, false); // Palm Mute keyswitch
+    tight.inputNote(1, 27, .8f, false);
+    loose.setMute(0.15f);
+    tight.setMute(1.0f);
+    loose.inputNote(1, 41, .8f, false);
+    tight.inputNote(1, 41, .8f, false);
+    const auto looseBuf = renderWindow(loose, 9600); // 200 ms
+    const auto tightBuf = renderWindow(tight, 9600);
+    const double looseTail = rmsRange(looseBuf, 2400, 7200) / (rmsRange(looseBuf, 0, 1200) + 1.e-12);
+    const double tightTail = rmsRange(tightBuf, 2400, 7200) / (rmsRange(tightBuf, 0, 1200) + 1.e-12);
+    require(looseTail > tightTail * 1.35, "Palm Mute knob must continuously vary damping depth in palmMute mode");
+
+    FacetEngine sustainThenKnob;
+    sustainThenKnob.prepare(48000);
+    sustainThenKnob.inputNote(1, 26, .8f, false); // Sustain keyswitch
+    require(sustainThenKnob.activeArticulation() == 1, "Sustain keyswitch activates sustain");
+    sustainThenKnob.setMute(0.75f);
+    require(sustainThenKnob.activeArticulation() == 0, "Raising mute knob after Sustain restores continuous hostControl");
+
+    // 2. Velocity meaningfully changes muted timbre (not just linear loudness).
+    FacetEngine softMute, hardMute;
+    softMute.prepare(48000);
+    hardMute.prepare(48000);
+    softMute.inputNote(1, 27, .8f, false);
+    hardMute.inputNote(1, 27, .8f, false);
+    softMute.inputNote(1, 41, .25f, false);
+    hardMute.inputNote(1, 41, .98f, false);
+    const auto softBuf = renderWindow(softMute, 4800);
+    const auto hardBuf = renderWindow(hardMute, 4800);
+    require(diffRatio(hardBuf, 0, 1440) > diffRatio(softBuf, 0, 1440) * 1.15,
+            "Hard muted pick must have brighter transient bite than soft muted pick");
+
+    // 3. Anti-machine-gun: 8 repeated 16th-note chugs must not repeat in a 4-step cycle.
+    FacetEngine chug;
+    chug.prepare(48000);
+    chug.inputNote(1, 27, .8f, false);
+    std::vector<std::vector<float>> hits;
+    for (int i = 0; i < 8; ++i)
+    {
+        chug.inputNote(1, 41, .82f, false);
+        hits.push_back(renderWindow(chug, 4800)); // 100 ms per hit (~150 BPM 16ths)
+    }
+    const double corr04 = normalizedCorr(hits[0], hits[4], 2400);
+    const double corr15 = normalizedCorr(hits[1], hits[5], 2400);
+    require(corr04 < 0.97 && corr15 < 0.97, "Repeated palm-muted plucks must break 4-step machine-gun periodicity");
+
+    // 4. High-register Palm Mute keeps pitched body rather than collapsing into a dry click.
+    FacetEngine highMute;
+    highMute.prepare(48000);
+    highMute.inputNote(1, 27, .8f, false);
+    highMute.inputNote(1, 76, .8f, false); // High E string, 12th fret (659 Hz)
+    const auto highBuf = renderWindow(highMute, 4800);
+    const double highBodyRatio = rmsRange(highBuf, 1200, 3000) / (rmsRange(highBuf, 0, 1200) + 1.e-12);
+    require(highBodyRatio > 0.18, "High-register palm mute must retain pitched body");
+}
+
 int main()
 {
     try
@@ -319,6 +437,7 @@ int main()
         checkSingleSlideMode();
         checkMomentaryLegato();
         checkFacetCapo();
+        checkFacetPalmMute();
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

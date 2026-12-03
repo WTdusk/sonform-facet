@@ -12,7 +12,7 @@ if(APPLE)
     endif()
 endif()
 
-project(Facet VERSION 0.4.0 LANGUAGES C CXX)
+project(Facet VERSION 0.4.2 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 
 add_library(FacetDSP INTERFACE)
