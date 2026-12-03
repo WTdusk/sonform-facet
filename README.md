@@ -66,6 +66,8 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 
 ## 从源码构建
 
+### Windows
+
 在 Windows x64 上准备 CMake 3.22+ 与 Visual Studio（「使用 C++ 的桌面开发」工作负载）。在仓库根目录下从开发者终端运行：
 
 ```powershell
@@ -78,6 +80,8 @@ ctest --test-dir build -C Release --output-on-failure
 - `Facet_Standalone`：`build/Facet_artefacts/Release/Standalone/SONFORM Facet.exe`。
 - 仅构建和运行 DSP 测试时，配置命令加 `-DFACET_PLUGIN=OFF`。
 - 使用 Inno Setup 6.4+ 在对应 `v<版本号>` 标签的干净源码检出中运行 `build-installer.ps1`，可生成安装程序与 `.sha256` 校验文件。
+
+### Linux
 
 在 Linux x86-64 上安装 CMake 3.22+、GCC 或 Clang（C++17）以及 JUCE 所需的系统依赖。
 
@@ -148,7 +152,11 @@ The UI is organized into **PLAYER** and **SETTINGS**, with a gear button on the 
 
 ### Build & License
 
-On Windows x64, use CMake 3.22+ and Visual Studio (Desktop development with C++) and run the CMake commands shown in the Chinese build section above. Pass `-DFACET_PLUGIN=OFF` to build and run DSP checks only.
+#### Windows
+
+Run the CMake commands above at the repository root with CMake 3.22+ and Visual Studio (Desktop development with C++). Pass `-DFACET_PLUGIN=OFF` to build and run DSP checks only.
+
+#### Linux
 
 On Linux x86-64, install CMake 3.22+, a C++17 compiler, and the JUCE system dependencies.
 
