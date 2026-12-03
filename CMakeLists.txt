@@ -1,9 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
-project(Facet VERSION 0.4.2 LANGUAGES C CXX)
+project(Facet VERSION 0.4.3 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 
 add_library(FacetDSP INTERFACE)
 target_include_directories(FacetDSP INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+    target_compile_options(FacetDSP INTERFACE /utf-8)
+endif()
 
 enable_testing()
 add_executable(FacetDSPChecks Checks.cpp)
@@ -17,7 +20,7 @@ if(FACET_PLUGIN)
         BUNDLE_ID com.sonform.facet PLUGIN_MANUFACTURER_CODE Hpmd PLUGIN_CODE Tfac
         PRODUCT_NAME "SONFORM Facet" PLUGIN_NAME "SONFORM: Facet" FORMATS VST3 Standalone
         IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE COPY_PLUGIN_AFTER_BUILD FALSE)
-    target_sources(Facet PRIVATE Plugin.cpp FacetEditor.h FretboardState.h FacetMpe.h FacetKeyswitchMap.h)
+    target_sources(Facet PRIVATE Plugin.cpp FacetEditor.h FacetL10n.h FretboardState.h FacetMpe.h FacetKeyswitchMap.h)
     # Keep the existing standalone device and instrument settings file.
     target_compile_definitions(Facet_Standalone PRIVATE JUCE_STANDALONE_SETTINGS_NAME="SONFORM Telecaster FACGCE")
     target_compile_definitions(Facet PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
@@ -25,6 +28,9 @@ if(FACET_PLUGIN)
 
     juce_add_console_app(FacetEditorChecks PRODUCT_NAME "Facet Editor Checks")
     target_sources(FacetEditorChecks PRIVATE EditorChecks.cpp)
+    if(MSVC)
+        target_compile_options(FacetEditorChecks PRIVATE /utf-8)
+    endif()
     target_link_libraries(FacetEditorChecks PRIVATE Facet juce::juce_audio_utils)
     add_test(NAME facet_editor COMMAND FacetEditorChecks)
 endif()
