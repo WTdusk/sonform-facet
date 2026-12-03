@@ -2,6 +2,7 @@
 
 #include "FretboardState.h"
 #include "FacetKeyswitchMap.h"
+#include "FacetLocalisation.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <algorithm>
 #include <array>
@@ -10,6 +11,32 @@
 
 namespace guitar_ui
 {
+using facet::text::tr;
+
+// Platform-neutral face names: Segoe UI / Segoe Script only exist on Windows, so macOS
+// and Linux fall back to a face that ships with the OS instead of an arbitrary substitute.
+inline const char* uiFontFamily()
+{
+   #if JUCE_WINDOWS
+    return "Segoe UI";
+   #elif JUCE_MAC || JUCE_IOS
+    return "Helvetica Neue";
+   #else
+    return "Helvetica";
+   #endif
+}
+
+inline const char* scriptFontFamily()
+{
+   #if JUCE_WINDOWS
+    return "Segoe Script";
+   #elif JUCE_MAC || JUCE_IOS
+    return "Snell Roundhand";
+   #else
+    return "Cursive";
+   #endif
+}
+
 struct Palette
 {
     static constexpr uint32_t bgTop          = 0xfff7f6f3;
@@ -72,28 +99,28 @@ inline juce::String keyswitchFullName(int midiNote)
     if (midiNote >= 0 && midiNote < 12)
     {
         const int window = midiNote / 2;
-        return juce::String(midiNote % 2 == 0 ? "Downstroke" : "Upstroke") + " (Strings "
+        return juce::String(midiNote % 2 == 0 ? tr("Downstroke") : tr("Upstroke")) + tr(" (Strings ")
             + juce::String(window < 4 ? 6 - window : 10 - window) + "-"
-            + juce::String(window < 4 ? 4 - window : 7 - window) + ")";
+            + juce::String(window < 4 ? 4 - window : 7 - window) + tr(")");
     }
-    if (midiNote == 19) return "Next transition: Hammer / Pull";
-    if (midiNote == 20) return "Next transition: Slide";
-    if (midiNote == 29) return "Automatic string selection";
-    if (midiNote >= 30 && midiNote <= 35) return "Lock string " + juce::String(36 - midiNote);
+    if (midiNote == 19) return tr("Next transition: Hammer / Pull");
+    if (midiNote == 20) return tr("Next transition: Slide");
+    if (midiNote == 29) return tr("Automatic string selection");
+    if (midiNote >= 30 && midiNote <= 35) return tr("Lock string ") + juce::String(36 - midiNote);
     switch (midiNote)
     {
-        case holdHammerKey: return noteName(midiNote) + "  |  Hammer / Pull (Hold)";
-        case FacetKeyswitchMap::strumDownHigh: return "Downstroke (Strings 4-1)";
-        case holdSlideKey: return noteName(midiNote) + "  |  Legato slide (Hold)";
-        case FacetKeyswitchMap::strumUpHigh: return "Upstroke (Strings 4-1)";
-        case strumDownNote: return noteName(midiNote) + "  |  Downstroke (Strum mode)";
-        case strumUpNote: return noteName(midiNote) + "  |  Upstroke (Strum mode)";
-        case 23: return noteName(midiNote) + "  |  Legato: Off (Retrigger)";
-        case 24: return noteName(midiNote) + "  |  Legato: Hammer-On / Pull-Off";
-        case 25: return noteName(midiNote) + "  |  Legato: Slide (Velocity -> Speed)";
-        case 26: return noteName(midiNote) + "  |  Articulation: Sustain";
-        case 27: return noteName(midiNote) + "  |  Articulation: Palm Mute";
-        case 28: return noteName(midiNote) + "  |  Articulation: Tapping";
+        case holdHammerKey: return noteName(midiNote) + tr("  |  Hammer / Pull (Hold)");
+        case FacetKeyswitchMap::strumDownHigh: return tr("Downstroke (Strings 4-1)");
+        case holdSlideKey: return noteName(midiNote) + tr("  |  Legato slide (Hold)");
+        case FacetKeyswitchMap::strumUpHigh: return tr("Upstroke (Strings 4-1)");
+        case strumDownNote: return noteName(midiNote) + tr("  |  Downstroke (Strum mode)");
+        case strumUpNote: return noteName(midiNote) + tr("  |  Upstroke (Strum mode)");
+        case 23: return noteName(midiNote) + tr("  |  Legato: Off (Retrigger)");
+        case 24: return noteName(midiNote) + tr("  |  Legato: Hammer-On / Pull-Off");
+        case 25: return noteName(midiNote) + tr("  |  Legato: Slide (Velocity -> Speed)");
+        case 26: return noteName(midiNote) + tr("  |  Articulation: Sustain");
+        case 27: return noteName(midiNote) + tr("  |  Articulation: Palm Mute");
+        case 28: return noteName(midiNote) + tr("  |  Articulation: Tapping");
         default: return {};
     }
 }
@@ -111,7 +138,7 @@ inline void drawSettingsCard(juce::Graphics& g, juce::Rectangle<float> bounds, c
     g.setColour(juce::Colour(Palette::border));
     g.drawRoundedRectangle(bounds.reduced(0.5f), 10.f, 1.f);
     g.setColour(juce::Colour(Palette::inkPrimary));
-    g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
+    g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, juce::Font::bold)));
     g.drawText(heading, bounds.withHeight(34.f).reduced(18.f, 0.f).toNearestInt(), juce::Justification::centredLeft);
     g.setColour(juce::Colour(Palette::border));
     g.drawHorizontalLine(static_cast<int>(bounds.getY() + 34.f), bounds.getX() + 16.f, bounds.getRight() - 16.f);
@@ -292,7 +319,7 @@ public:
 
         if (hasKey)
         {
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, toggled ? juce::Font::bold : juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, toggled ? juce::Font::bold : juce::Font::plain)));
             g.drawText(button.getButtonText(), area.removeFromLeft(area.getWidth() - 34), juce::Justification::centredLeft);
             g.setColour(toggled ? accent : juce::Colour(Palette::inkMuted));
             g.setFont(juce::Font(juce::FontOptions("Consolas", 10.5f, juce::Font::bold)));
@@ -300,7 +327,7 @@ public:
         }
         else
         {
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 11.f, toggled ? juce::Font::bold : juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 11.f, toggled ? juce::Font::bold : juce::Font::plain)));
             g.drawText(button.getButtonText(), area, juce::Justification::centred);
         }
     }
@@ -328,7 +355,7 @@ public:
     {
         auto area = getLocalBounds();
         g.setColour(juce::Colour(Palette::inkSecondary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 10.f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 10.f, juce::Font::bold)));
         g.drawText(title, area.removeFromTop(16), juce::Justification::centred);
 
         auto valueBox = area.removeFromBottom(16);
@@ -1036,7 +1063,7 @@ private:
         };
         headstockPath = buildSmoothContour(kHeadstockPts, 0.35f);
         juce::GlyphArrangement lettering;
-        lettering.addLineOfText(juce::Font(juce::FontOptions("Segoe Script", 48.f, juce::Font::bold)),
+        lettering.addLineOfText(juce::Font(juce::FontOptions(scriptFontFamily(), 48.f, juce::Font::bold)),
                                 "Facet", 0.f, 0.f);
         facetDecal.clear();
         lettering.createPath(facetDecal);
@@ -1429,9 +1456,9 @@ private:
         // Floating pill badge anchored to the top bracket (shows position & CC assignment)
         const juce::String posLabel = (handPosition == 0
                 ? (capoFret > 0
-                    ? "CAPO " + juce::String(capoFret) + " (" + juce::String(startFret) + "-" + juce::String(endFret) + ")"
-                    : juce::String("OPEN (0-4)"))
-                : "POS " + juce::String(startFret) + "-" + juce::String(endFret))
+                    ? tr("CAPO ") + juce::String(capoFret) + " (" + juce::String(startFret) + "-" + juce::String(endFret) + ")"
+                    : tr("OPEN (0-4)"))
+                : tr("POS ") + juce::String(startFret) + "-" + juce::String(endFret))
             + (handPosCc > 0 ? " | CC" + juce::String(handPosCc) : "");
         const float pillW = std::max(94.f, xRight - xLeft);
         const float cx = 0.5f * (xLeft + xRight);
@@ -1602,9 +1629,9 @@ private:
                        juce::Justification::centred);
         };
 
-        drawChromeKnob(toneKnobRect, toneValue, "TONE",
+        drawChromeKnob(toneKnobRect, toneValue, tr("TONE"),
                        hoverControl == HoverControl::toneKnob || activeDrag == HoverControl::toneKnob);
-        drawChromeKnob(volKnobRect, volumeValue, "VOL",
+        drawChromeKnob(volKnobRect, volumeValue, tr("VOL"),
                        hoverControl == HoverControl::volumeKnob || activeDrag == HoverControl::volumeKnob);
 
         {
@@ -1630,7 +1657,7 @@ private:
             g.drawRoundedRectangle(tipX - 5.f, tipY - 7.f, 10.f, 14.f, 3.5f, 1.f);
 
             const float labelY = headstockLeft ? (controlPlate.getY() - 14.f) : (controlPlate.getBottom() + 2.f);
-            const char* posNames[] = {"BRIDGE", "MIDDLE", "NECK"};
+            const juce::String posNames[] = {tr("BRIDGE"), tr("MIDDLE"), tr("NECK")};
             g.setColour(hot ? juce::Colour(Palette::amber) : juce::Colour(Palette::inkSecondary));
             g.setFont(juce::Font(juce::FontOptions("Consolas", 8.5f, juce::Font::bold)));
             g.drawText(posNames[step],
@@ -1826,7 +1853,7 @@ private:
             g.fillRoundedRectangle(tag, 3.5f);
             g.setColour(juce::Colours::white);
             g.setFont(juce::Font(juce::FontOptions("Consolas", 8.5f, juce::Font::bold)));
-            g.drawText("CAPO " + juce::String(capoFret), tag.toNearestInt(), juce::Justification::centred);
+            g.drawText(tr("CAPO ") + juce::String(capoFret), tag.toNearestInt(), juce::Justification::centred);
         }
     }
 
@@ -1933,17 +1960,17 @@ public:
                     const GuitarModelInfo& info,
                     std::function<void(int keyswitchMidi, float velocity)> onKeyswitch)
         : state(apvts), model(info), keyswitchCallback(std::move(onKeyswitch)),
-          muteKnob(apvts, "mute", "PALM MUTE", Palette::rose,
+          muteKnob(apvts, "mute", tr("PALM MUTE"), Palette::rose,
                    [](double v) { return juce::String(juce::roundToInt(v * 100.0)) + " %"; }),
-          volKnob(apvts, "volume", "VOLUME", Palette::amber,
+          volKnob(apvts, "volume", tr("VOLUME"), Palette::amber,
                   [](double v) { return juce::String(juce::roundToInt(v * 100.0)) + " %"; }),
-          toneKnob(apvts, "tone", "TONE", Palette::sky,
+          toneKnob(apvts, "tone", tr("TONE"), Palette::sky,
                    [](double v) { return juce::String(juce::roundToInt(v * 100.0)) + " %"; }),
-          posKnob(apvts, "handPos", "HAND POSITION", Palette::emerald,
+          posKnob(apvts, "handPos", tr("HAND POSITION"), Palette::emerald,
                   [](double v)
                   {
                       const int p = juce::roundToInt(v);
-                      return p == 0 ? juce::String("Open") : "Fret " + juce::String(p);
+                      return p == 0 ? juce::String(tr("Open")) : tr("Fret ") + juce::String(p) + tr(" fret");
                   })
     {
         addAndMakeVisible(muteKnob);
@@ -1968,47 +1995,47 @@ public:
             };
             addAndMakeVisible(b);
         };
-        setupPickupBtn(pkBridge, "Bridge", 0.0f);
-        setupPickupBtn(pkMiddle, "Middle", 0.5f);
-        setupPickupBtn(pkNeck, "Neck", 1.0f);
+        setupPickupBtn(pkBridge, tr("Bridge"), 0.0f);
+        setupPickupBtn(pkMiddle, tr("Middle"), 0.5f);
+        setupPickupBtn(pkNeck, tr("Neck"), 1.0f);
 
-        intentChoice.addItem("Let ring", 1);
-        intentChoice.addItem("Melody first", 2);
-        intentChoice.setTitle("Auto string intent");
+        intentChoice.addItem(tr("Let ring"), 1);
+        intentChoice.addItem(tr("Melody first"), 2);
+        intentChoice.setTitle(tr("Auto string intent"));
         addAndMakeVisible(intentChoice);
         intentAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, "stringIntent", intentChoice);
         lowFirst.setClickingTogglesState(true);
         addAndMakeVisible(lowFirst);
         orderAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, "lowFirst", lowFirst);
         for (int n = 1; n <= 24; ++n)
-            bendChoice.addItem("Bend +/- " + juce::String(n) + " st", n);
+            bendChoice.addItem(tr("Bend +/- ") + juce::String(n) + tr(" st"), n);
         addAndMakeVisible(bendChoice);
         bendAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, "bendRange", bendChoice);
         for (int n = 1; n <= 96; ++n)
-            mpeBendChoice.addItem("MPE Bend +/- " + juce::String(n) + " st", n);
-        mpeBendChoice.setTooltip("Default MPE member bend range. Incoming MIDI RPN can override it.");
+            mpeBendChoice.addItem(tr("MPE Bend +/- ") + juce::String(n) + tr(" st"), n);
+        mpeBendChoice.setTooltip(tr("Default MPE member bend range. Incoming MIDI RPN can override it."));
         addChildComponent(mpeBendChoice);
         mpeBendAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
             apvts, "mpeBendRange", mpeBendChoice);
         mpeStringToggle.setClickingTogglesState(true);
-        mpeStringToggle.setTooltip("Assign MPE channels 2-7 to fixed strings. Channel 1 controls the whole zone.");
+        mpeStringToggle.setTooltip(tr("Assign MPE channels 2-7 to fixed strings. Channel 1 controls the whole zone."));
         addChildComponent(mpeStringToggle);
         mpeStringAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             apvts, "mpeByString", mpeStringToggle);
-        stringChoice.addItem("Auto string", 1);
-        for (int s = 0; s < 6; ++s) stringChoice.addItem("Lock string " + juce::String(6 - s), s + 2);
+        stringChoice.addItem(tr("Auto string"), 1);
+        for (int s = 0; s < 6; ++s) stringChoice.addItem(tr("Lock string ") + juce::String(6 - s), s + 2);
         stringChoice.onChange = [this]
         {
             if (keyswitchCallback && stringChoice.isVisible() && stringChoice.isEnabled())
                 keyswitchCallback(28 + stringChoice.getSelectedId(), 1.f);
         };
         addAndMakeVisible(stringChoice);
-        setupSwitchBtn(artSustain, "Sustain", Palette::amber, 26, 0.8f);
-        setupSwitchBtn(artMute, "Palm Mute", Palette::rose, 27, 0.8f);
-        setupSwitchBtn(artTap, "Tapping", Palette::emerald, 28, 0.8f);
-        setupSwitchBtn(legOff, "Off", Palette::inkSecondary, 23, 0.8f);
-        setupSwitchBtn(legHammer, "Hammer / Pull", Palette::sky, 24, 0.8f);
-        setupSwitchBtn(legSlide, "Legato slide", Palette::sky, 25, 0.7f);
+        setupSwitchBtn(artSustain, tr("Sustain"), Palette::amber, 26, 0.8f);
+        setupSwitchBtn(artMute, tr("Palm Mute"), Palette::rose, 27, 0.8f);
+        setupSwitchBtn(artTap, tr("Tapping"), Palette::emerald, 28, 0.8f);
+        setupSwitchBtn(legOff, tr("Off"), Palette::inkSecondary, 23, 0.8f);
+        setupSwitchBtn(legHammer, tr("Hammer / Pull"), Palette::sky, 24, 0.8f);
+        setupSwitchBtn(legSlide, tr("Legato slide"), Palette::sky, 25, 0.7f);
 
         slideSlider.setSliderStyle(juce::Slider::LinearHorizontal);
         slideSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
@@ -2017,18 +2044,18 @@ public:
         addAndMakeVisible(slideSlider);
 
         rangeChoice.addItemList(apvts.getParameter("strumRange")->getAllValueStrings(), 1);
-        rangeChoice.setTitle("Strum strings");
+        rangeChoice.setTitle(tr("Strum strings"));
         addAndMakeVisible(rangeChoice);
         rangeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, "strumRange", rangeChoice);
         strumToggle.setClickingTogglesState(true);
         strumToggle.getProperties().set("accentColour", static_cast<int>(Palette::emerald));
         addAndMakeVisible(strumToggle);
         strumAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, "strum", strumToggle);
-        setupSwitchBtn(strumDown, "Downstroke", Palette::emerald, strumDownNote, 0.85f);
-        setupSwitchBtn(strumUp, "Upstroke", Palette::emerald, strumUpNote, 0.85f);
+        setupSwitchBtn(strumDown, tr("Downstroke"), Palette::emerald, strumDownNote, 0.85f);
+        setupSwitchBtn(strumUp, tr("Upstroke"), Palette::emerald, strumUpNote, 0.85f);
         strumSlider.setSliderStyle(juce::Slider::LinearHorizontal);
         strumSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        strumSlider.setTitle("Strum duration");
+        strumSlider.setTitle(tr("Strum duration"));
         strumSlider.getProperties().set("accentColour", static_cast<int>(Palette::emerald));
         strumSlider.onValueChange = [this] { repaint(); };
         addAndMakeVisible(strumSlider);
@@ -2089,7 +2116,7 @@ public:
         const bool strumming = keyboardMode && strumToggle.getToggleState();
         intentChoice.setEnabled(keyboardMode && !strumming && snap.selectedString < 0);
         lowFirst.setEnabled(channelMode || mpeByString);
-        lowFirst.setButtonText(mpeByString ? "Ch 2 = low string" : "Ch 1 = low string");
+        lowFirst.setButtonText(mpeByString ? tr("Ch 2 = low string") : tr("Ch 1 = low string"));
         stringChoice.setVisible(!strumming);
         stringChoice.setEnabled(keyboardMode && !strumming);
         artTap.setVisible(!strumming);
@@ -2118,27 +2145,28 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        drawSettingsCard(g, {0.f, 0.f, 560.f, 436.f}, artTap.isVisible() ? "ARTICULATION & LEGATO" : "STRUM ARTICULATION");
-        drawSettingsCard(g, {578.f, 0.f, 594.f, 308.f}, "PLAYING CONTROLS");
-        drawSettingsCard(g, {578.f, 320.f, 594.f, 116.f}, "STRUM");
+        drawSettingsCard(g, {0.f, 0.f, 560.f, 436.f},
+                         artTap.isVisible() ? tr("ARTICULATION & LEGATO") : tr("STRUM ARTICULATION"));
+        drawSettingsCard(g, {578.f, 0.f, 594.f, 308.f}, tr("PLAYING CONTROLS"));
+        drawSettingsCard(g, {578.f, 320.f, 594.f, 116.f}, tr("STRUM"));
 
         g.setColour(juce::Colour(Palette::inkSecondary));
         g.setFont(juce::Font(juce::FontOptions("Consolas", 10.5f, juce::Font::bold)));
 
-        g.drawText("ARTICULATION", 20, 52, 400, 18, juce::Justification::centredLeft);
+        g.drawText(tr("ARTICULATION"), 20, 52, 400, 18, juce::Justification::centredLeft);
         if (slideSlider.isVisible())
         {
-            g.drawText("LEGATO MODE", 20, 146, 400, 18, juce::Justification::centredLeft);
-            g.drawText("SLIDE DURATION", 20, 224, 200, 18, juce::Justification::centredLeft);
+            g.drawText(tr("LEGATO MODE"), 20, 146, 400, 18, juce::Justification::centredLeft);
+            g.drawText(tr("SLIDE DURATION"), 20, 224, 200, 18, juce::Justification::centredLeft);
             g.setColour(juce::Colour(Palette::sky));
-            g.drawText(juce::String(juce::roundToInt(slideSlider.getValue())) + " ms", 460, 224, 80, 18, juce::Justification::centredRight);
+            g.drawText(juce::String(juce::roundToInt(slideSlider.getValue())) + tr(" ms"), 460, 224, 80, 18, juce::Justification::centredRight);
             g.setColour(juce::Colour(Palette::inkSecondary));
         }
-        g.drawText("PICKUP SELECTOR (3-WAY)", 20, 320, 300, 18, juce::Justification::centredLeft);
+        g.drawText(tr("PICKUP SELECTOR (3-WAY)"), 20, 320, 300, 18, juce::Justification::centredLeft);
         const auto duration = strumSlider.getBounds().withY(367).withHeight(18);
-        g.drawText("DURATION", duration, juce::Justification::centredLeft);
+        g.drawText(tr("DURATION"), duration, juce::Justification::centredLeft);
         g.setColour(juce::Colour(strumSlider.isEnabled() ? Palette::emerald : Palette::inkSecondary));
-        g.drawText(juce::String(juce::roundToInt(strumSlider.getValue())) + " ms",
+        g.drawText(juce::String(juce::roundToInt(strumSlider.getValue())) + tr(" ms"),
                    duration, juce::Justification::centredRight);
     }
 
@@ -2200,8 +2228,8 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> intentAttachment;
     juce::ComboBox stringChoice;
     int lastDisplayedString = -2;
-    juce::TextButton lowFirst {"Ch 1 = low string"};
-    juce::TextButton mpeStringToggle {"MPE Per String"};
+    juce::TextButton lowFirst {tr("Ch 1 = low string")};
+    juce::TextButton mpeStringToggle {tr("MPE Per String")};
     juce::ComboBox bendChoice, mpeBendChoice;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> orderAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> bendAttachment;
@@ -2211,21 +2239,28 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> slideAttachment;
     juce::ComboBox rangeChoice;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> rangeAttachment;
-    juce::TextButton strumToggle {"Strum mode"}, strumDown, strumUp;
+    juce::TextButton strumToggle {tr("Strum mode")}, strumDown, strumUp;
     juce::Slider strumSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> strumAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> strumTimeAttachment;
 };
 
+struct FacetKeyswitchRow
+{
+    int action;
+    const char* name;
+    const char* behavior;
+    const char* group;
+
+    constexpr FacetKeyswitchRow(int a, const char* n, const char* b)
+        : action(a), name(n), behavior(b), group(nullptr) {}
+    constexpr FacetKeyswitchRow(int a, const char* n, const char* b, const char* g)
+        : action(a), name(n), behavior(b), group(g) {}
+};
+
 class KeyswitchSettings final : public juce::Component
 {
-    struct Row
-    {
-        int action;
-        const char* name;
-        const char* behavior;
-        const char* group = nullptr;
-    };
+    using Row = FacetKeyswitchRow;
 
     static constexpr std::array<Row, 10> techniqueRows{{
         {23, "Off (Retrigger)", "Latch", "LEGATO"},
@@ -2291,15 +2326,15 @@ public:
             const auto index = indexFor(row.action);
             auto& note = notes[index];
             note.setComponentID("keyswitchNote_" + juce::String(row.action));
-            note.setTitle(juce::String(row.name) + " keyswitch note");
+            note.setTitle(tr(row.name) + tr(" keyswitch note"));
             note.setJustificationType(juce::Justification::centred);
             note.getProperties().set("keyswitchNote", true);
             note.setColour(juce::ComboBox::textColourId, juce::Colour(Palette::amber));
-            note.addItem("Unassigned", unassignedItem);
-            note.addSectionHeading("Below " + noteName(36));
+            note.addItem(tr("Unassigned"), unassignedItem);
+            note.addSectionHeading(tr("Below ") + noteName(36));
             for (int midi = 0; midi < 128; ++midi)
             {
-                if (midi == 97) note.addSectionHeading("Above " + noteName(96));
+                if (midi == 97) note.addSectionHeading(tr("Above ") + noteName(96));
                 if (FacetKeyswitchMap::isAssignable(midi)) note.addItem(noteName(midi), midi + 1);
             }
             note.onChange = [this, index]
@@ -2340,14 +2375,14 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        drawSettingsCard(g, getLocalBounds().withHeight(generalHeight).toFloat(), "KEYSWITCH MAP");
-        drawSettingsCard(g, getLocalBounds().withY(strumTop).withHeight(strumHeight).toFloat(), "STRUM MODE KEYSWITCHES");
+        drawSettingsCard(g, getLocalBounds().withHeight(generalHeight).toFloat(), tr("KEYSWITCH MAP"));
+        drawSettingsCard(g, getLocalBounds().withY(strumTop).withHeight(strumHeight).toFloat(), tr("STRUM MODE KEYSWITCHES"));
         g.setColour(juce::Colour(Palette::inkSecondary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::plain)));
-        g.drawText("String selection applies to single notes. Assigning an occupied note swaps bindings.",
+        g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, juce::Font::plain)));
+        g.drawText(tr("String selection applies to single notes. Assigning an occupied note swaps bindings."),
                    padding, 42, getWidth() - 2 * padding - 164, 26, juce::Justification::centredLeft);
 
-        g.drawText("Active only in Strum mode.", padding, strumTop + 42, getWidth() - 2 * padding, 26,
+        g.drawText(tr("Active only in Strum mode."), padding, strumTop + 42, getWidth() - 2 * padding, 26,
                    juce::Justification::centredLeft);
         const auto drawHeaders = [&](int top, int height)
         {
@@ -2357,9 +2392,9 @@ public:
             {
                 g.setColour(juce::Colour(Palette::inkMuted));
                 g.setFont(juce::Font(juce::FontOptions("Consolas", 11.f, juce::Font::bold)));
-                g.drawText("ACTION", column.getX() + 12, top + 76, 120, 20, juce::Justification::centredLeft);
-                g.drawText("NOTE", column.getRight() - noteInset, top + 76, noteWidth, 20, juce::Justification::centred);
-                g.drawText("BEHAVIOR", column.getRight() - behaviorWidth - 8, top + 76, behaviorWidth, 20, juce::Justification::centred);
+                g.drawText(tr("ACTION"), column.getX() + 12, top + 76, 120, 20, juce::Justification::centredLeft);
+                g.drawText(tr("NOTE"), column.getRight() - noteInset, top + 76, noteWidth, 20, juce::Justification::centred);
+                g.drawText(tr("BEHAVIOR"), column.getRight() - behaviorWidth - 8, top + 76, behaviorWidth, 20, juce::Justification::centred);
                 g.setColour(juce::Colour(Palette::border));
                 g.drawHorizontalLine(top + 97, static_cast<float>(column.getX()), static_cast<float>(column.getRight()));
             }
@@ -2375,7 +2410,7 @@ public:
             {
                 g.setColour(juce::Colour(Palette::inkSecondary));
                 g.setFont(juce::Font(juce::FontOptions("Consolas", 11.f, juce::Font::bold)));
-                g.drawText(row.group, x + 12, y - groupHeight, bounds.getWidth() - 24, groupHeight,
+                g.drawText(tr(row.group), x + 12, y - groupHeight, bounds.getWidth() - 24, groupHeight,
                            juce::Justification::centredLeft);
             }
 
@@ -2384,12 +2419,12 @@ public:
             g.setColour(juce::Colour(Palette::border));
             g.drawRoundedRectangle(bounds.toFloat().reduced(0.5f), 6.f, 1.f);
             g.setColour(juce::Colour(Palette::inkSecondary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, juce::Font::bold)));
             const int textWidth = bounds.getWidth() - noteInset - 22;
-            g.drawText(row.name, x + 12, y, textWidth, rowHeight, juce::Justification::centredLeft);
+            g.drawText(tr(row.name), x + 12, y, textWidth, rowHeight, juce::Justification::centredLeft);
             g.setColour(juce::Colour(Palette::inkSecondary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 11.f, juce::Font::plain)));
-            g.drawText(row.behavior, bounds.getRight() - behaviorWidth - 8, y, behaviorWidth, rowHeight,
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 11.f, juce::Font::plain)));
+            g.drawText(tr(row.behavior), bounds.getRight() - behaviorWidth - 8, y, behaviorWidth, rowHeight,
                        juce::Justification::centred);
         });
     }
@@ -2438,7 +2473,7 @@ private:
         return empty;
     }();
     std::array<juce::ComboBox, FacetKeyswitchMap::defaults.size()> notes;
-    juce::TextButton reset{"Reset Keyswitches"};
+    juce::TextButton reset{tr("Reset Keyswitches")};
 };
 
 // Subpage 2: 6-String Tuning & MIDI CC Control Mapping
@@ -2468,7 +2503,7 @@ public:
             addAndMakeVisible(b);
         };
 
-        addPreset(presetStandard, "Standard", {40, 45, 50, 55, 59, 64});
+        addPreset(presetStandard, tr("Standard"), {40, 45, 50, 55, 59, 64});
         addPreset(presetDropD, "Drop D", {38, 45, 50, 55, 59, 64});
         addPreset(presetFacgce, "FACGCE", {41, 45, 48, 55, 60, 64});
         addPreset(presetDadgad, "DADGAD", {38, 45, 50, 55, 57, 62});
@@ -2489,7 +2524,7 @@ public:
         capoToggle.onStateChange = [this]
         {
             const bool on = capoToggle.getToggleState();
-            capoToggle.setButtonText(on ? "Capo: ON" : "Capo: OFF");
+            capoToggle.setButtonText(on ? tr("Capo: ON") : tr("Capo: OFF"));
             capoDownBtn.setEnabled(on);
             capoUpBtn.setEnabled(on);
             repaint();
@@ -2509,9 +2544,9 @@ public:
         for (size_t i = 0; i < 4; ++i)
         {
             auto& box = ccBoxes[i];
-            box.addItem("Off", 1);
+            box.addItem(tr("Off"), 1);
             for (int cc = 1; cc <= 119; ++cc)
-                box.addItem("CC " + juce::String(cc) + ccHint(cc), cc + 1);
+                box.addItem(tr("CC ") + juce::String(cc) + ccHint(cc), cc + 1);
             const char* pid = ccIds[i];
             box.onChange = [this, &box, pid]
             {
@@ -2550,8 +2585,8 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        drawSettingsCard(g, {0.f, 0.f, 560.f, 436.f}, "6-STRING TUNING");
-        drawSettingsCard(g, {578.f, 0.f, 594.f, 436.f}, "MIDI CC CONTROL");
+        drawSettingsCard(g, {0.f, 0.f, 560.f, 436.f}, tr("6-STRING TUNING"));
+        drawSettingsCard(g, {578.f, 0.f, 594.f, 436.f}, tr("MIDI CC CONTROL"));
 
         const bool capoActive = state.getRawParameterValue("capoOn") != nullptr
             && state.getRawParameterValue("capoOn")->load(std::memory_order_relaxed) >= 0.5f;
@@ -2571,18 +2606,18 @@ public:
             const int offset = readIntParam("tune" + juce::String(s), 0);
             const int midi = model.openMidi[static_cast<size_t>(s)] + offset;
             const auto openNoteName = noteName(midi);
-            const juce::String offStr = offset == 0 ? "0 st" : (offset > 0 ? "+" + juce::String(offset) + " st" : juce::String(offset) + " st");
+            const juce::String offStr = offset == 0 ? tr("0 st") : (offset > 0 ? "+" + juce::String(offset) + tr(" st") : juce::String(offset) + tr(" st"));
 
             g.setColour(juce::Colour(Palette::inkSecondary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
-            g.drawText("String " + juce::String(6 - s), 34, static_cast<int>(y), 90, 36, juce::Justification::centredLeft);
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, juce::Font::bold)));
+            g.drawText(tr("String ") + juce::String(6 - s) + tr(" string"), 34, static_cast<int>(y), 90, 36, juce::Justification::centredLeft);
 
             g.setColour(juce::Colour(Palette::amber));
             g.setFont(juce::Font(juce::FontOptions("Consolas", 13.5f, juce::Font::bold)));
             if (capoActive)
             {
                 const juce::String capoNote = noteName(midi + capoFret);
-                g.drawText(openNoteName + " -> " + capoNote, 130, static_cast<int>(y), 115, 36, juce::Justification::centred);
+                g.drawText(openNoteName + tr(" -> ") + capoNote, 130, static_cast<int>(y), 115, 36, juce::Justification::centred);
             }
             else
             {
@@ -2602,24 +2637,24 @@ public:
         g.drawRoundedRectangle(capoBox, 7.f, 1.f);
 
         g.setColour(juce::Colour(Palette::inkPrimary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.f, juce::Font::bold)));
-        g.drawText("Physical Capo", 34, 370, 120, 20, juce::Justification::centredLeft);
+        g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.f, juce::Font::bold)));
+        g.drawText(tr("Physical Capo"), 34, 370, 120, 20, juce::Justification::centredLeft);
         g.setColour(juce::Colour(Palette::inkMuted));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 10.f, juce::Font::plain)));
-        g.drawText(capoActive ? "Clamped on fretboard (drag on neck)" : "Off (hidden on guitar view)",
+        g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 10.f, juce::Font::plain)));
+        g.drawText(capoActive ? tr("Clamped on fretboard (drag on neck)") : tr("Off (hidden on guitar view)"),
                    34, 390, 210, 18, juce::Justification::centredLeft);
 
         g.setColour(juce::Colour(capoActive ? Palette::amber : Palette::inkMuted));
         g.setFont(juce::Font(juce::FontOptions("Consolas", 12.5f, juce::Font::bold)));
-        g.drawText("Fret " + juce::String(capoFret) + " (+" + juce::String(capoFret) + " st)",
+        g.drawText(tr("Fret ") + juce::String(capoFret) + " (+" + juce::String(capoFret) + tr(" st)"),
                    334, 362, 96, 54, juce::Justification::centred);
 
         // MIDI CC rows
-        const std::array<std::pair<const char*, const char*>, 4> ccRows{{
-            {"Fret Hand Position (0-20)", "Moves neck bracket & auto-fingering"},
-            {"Palm Mute Depth", "Controls bridge muting damping"},
-            {"Guitar Volume", "Controls master instrument volume"},
-            {"Guitar Tone", "Controls passive RC lowpass tone"}
+        const std::array<std::pair<juce::String, juce::String>, 4> ccRows{{
+            {tr("Fret Hand Position (0-20)"), tr("Moves neck bracket & auto-fingering")},
+            {tr("Palm Mute Depth"), tr("Controls bridge muting damping")},
+            {tr("Guitar Volume"), tr("Controls master instrument volume")},
+            {tr("Guitar Tone"), tr("Controls passive RC lowpass tone")}
         }};
 
         for (int i = 0; i < 4; ++i)
@@ -2632,11 +2667,11 @@ public:
             g.drawRoundedRectangle(box, 7.f, 1.f);
 
             g.setColour(juce::Colour(Palette::inkPrimary));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 12.5f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 12.5f, juce::Font::bold)));
             g.drawText(ccRows[static_cast<size_t>(i)].first, 614, static_cast<int>(y + 8), 270, 22, juce::Justification::centredLeft);
 
             g.setColour(juce::Colour(Palette::inkMuted));
-            g.setFont(juce::Font(juce::FontOptions("Segoe UI", 10.5f, juce::Font::plain)));
+            g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 10.5f, juce::Font::plain)));
             g.drawText(ccRows[static_cast<size_t>(i)].second, 614, static_cast<int>(y + 32), 290, 20, juce::Justification::centredLeft);
         }
 
@@ -2647,8 +2682,8 @@ public:
         g.setColour(juce::Colour(Palette::border));
         g.drawRoundedRectangle(mon, 6.f, 1.f);
         const juce::String ccTxt = lastSnap.lastCcNum >= 0
-            ? "LAST MIDI CC RECEIVED:  CC " + juce::String(lastSnap.lastCcNum) + "  =  " + juce::String(lastSnap.lastCcVal)
-            : "MIDI CC MONITOR:  Send any MIDI CC to test live routing";
+            ? tr("LAST MIDI CC RECEIVED:  CC ") + juce::String(lastSnap.lastCcNum) + "  =  " + juce::String(lastSnap.lastCcVal)
+            : tr("MIDI CC MONITOR:  Send any MIDI CC to test live routing");
         g.setColour(lastSnap.lastCcNum >= 0 ? juce::Colour(Palette::sky) : juce::Colour(Palette::inkMuted));
         g.setFont(juce::Font(juce::FontOptions("Consolas", 10.5f, juce::Font::bold)));
         g.drawText(ccTxt, mon.reduced(14.f, 0.f).toNearestInt(), juce::Justification::centredLeft);
@@ -2680,11 +2715,11 @@ public:
 private:
     static juce::String ccHint(int cc)
     {
-        if (cc == 1) return " (Mod)";
-        if (cc == 7) return " (Vol)";
-        if (cc == 11) return " (Expr)";
-        if (cc == 20) return " (Pos)";
-        if (cc == 74) return " (Tone)";
+        if (cc == 1) return tr(" (Mod)");
+        if (cc == 7) return tr(" (Vol)");
+        if (cc == 11) return tr(" (Expr)");
+        if (cc == 20) return tr(" (Pos)");
+        if (cc == 74) return tr(" (Tone)");
         return {};
     }
 
@@ -2728,7 +2763,7 @@ private:
 
     juce::TextButton presetStandard, presetDropD, presetFacgce, presetDadgad;
     std::array<juce::TextButton, 6> downBtns, upBtns;
-    juce::TextButton capoToggle {"Capo: OFF"}, capoDownBtn, capoUpBtn;
+    juce::TextButton capoToggle {tr("Capo: OFF")}, capoDownBtn, capoUpBtn;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> capoToggleAttachment;
     std::array<juce::ComboBox, 4> ccBoxes;
 };
@@ -2770,29 +2805,29 @@ public:
         settingsViewport.setViewedComponent(&settingsContent, false);
         capoButton.setClickingTogglesState(true);
         capoButton.getProperties().set("accentColour", static_cast<int>(Palette::amber));
-        capoButton.setTooltip("Physical capo. Raises open string pitches and clamps the fretboard (frets 1-12).");
+        capoButton.setTooltip(tr("Physical capo. Raises open string pitches and clamps the fretboard (frets 1-12)."));
         capoButton.onStateChange = [this]
         {
             const bool on = capoButton.getToggleState();
             const int fret = std::clamp(static_cast<int>(std::lround(readParam("capoFret", 2.f))), 1, 12);
-            capoButton.setButtonText(on ? "Capo: F" + juce::String(fret) : "Capo: OFF");
+            capoButton.setButtonText(on ? tr("Capo: F") + juce::String(fret) : tr("Capo: OFF"));
         };
         playerContent.addAndMakeVisible(capoButton);
         capoAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(state, "capoOn", capoButton);
         midiMode.setClickingTogglesState(true);
         midiMode.onStateChange = [this]
         {
-            midiMode.setButtonText(midiMode.getToggleState() ? "MIDI Guitar: ON" : "MIDI Guitar: OFF");
+            midiMode.setButtonText(midiMode.getToggleState() ? tr("MIDI Guitar: ON") : tr("MIDI Guitar: OFF"));
         };
         settingsContent.addAndMakeVisible(midiMode);
         modeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(state, "midiGuitar", midiMode);
-        midiMode.setTooltip("One MIDI channel per guitar string. Paused while MPE is enabled.");
+        midiMode.setTooltip(tr("One MIDI channel per guitar string. Paused while MPE is enabled."));
         mpeMode.setClickingTogglesState(true);
-        mpeMode.setTooltip("MPE Lower Zone. Enable MPE Per String for fixed string channels.");
+        mpeMode.setTooltip(tr("MPE Lower Zone. Enable MPE Per String for fixed string channels."));
         mpeMode.onStateChange = [this]
         {
             const bool enabled = mpeMode.getToggleState();
-            mpeMode.setButtonText(enabled ? "MPE: ON" : "MPE: OFF");
+            mpeMode.setButtonText(enabled ? tr("MPE: ON") : tr("MPE: OFF"));
             midiMode.setEnabled(!enabled);
         };
         settingsContent.addAndMakeVisible(mpeMode);
@@ -2801,18 +2836,18 @@ public:
         playerContent.addAndMakeVisible(panicButton);
         playerContent.addAndMakeVisible(guitarStage);
         settingsContent.addAndMakeVisible(tuningCcPage);
-        midiSetupTitle.setText("MIDI INPUT", juce::dontSendNotification);
+        midiSetupTitle.setText(tr("MIDI INPUT"), juce::dontSendNotification);
         midiSetupTitle.setFont(juce::Font(juce::FontOptions("Consolas", 11.f, juce::Font::bold)));
         midiSetupTitle.setColour(juce::Label::textColourId, juce::Colour(Palette::inkSecondary));
         settingsContent.addAndMakeVisible(midiSetupTitle);
-        displaySetupTitle.setText("GUITAR VIEW", juce::dontSendNotification);
+        displaySetupTitle.setText(tr("GUITAR VIEW"), juce::dontSendNotification);
         displaySetupTitle.setFont(juce::Font(juce::FontOptions("Consolas", 11.f, juce::Font::bold)));
         displaySetupTitle.setColour(juce::Label::textColourId, juce::Colour(Palette::inkSecondary));
         settingsContent.addAndMakeVisible(displaySetupTitle);
-        orientationChoice.addItem("Headstock Left", 1);
-        orientationChoice.addItem("Headstock Right", 2);
-        orientationChoice.setTitle("Guitar orientation");
-        orientationChoice.setTooltip("Choose whether the guitar headstock faces left or right on the Player page.");
+        orientationChoice.addItem(tr("Headstock Left"), 1);
+        orientationChoice.addItem(tr("Headstock Right"), 2);
+        orientationChoice.setTitle(tr("Guitar orientation"));
+        orientationChoice.setTooltip(tr("Choose whether the guitar headstock faces left or right on the Player page."));
         orientationChoice.onChange = [this]
         {
             guitarStage.setHeadstockLeft(orientationChoice.getSelectedId() != 2);
@@ -2834,11 +2869,11 @@ public:
             b.getProperties().set("accentColour", static_cast<int>(Palette::amber));
             b.onClick = [this, idx] { selectPage(idx); };
         };
-        setupTab(tabPlayer, "PLAYER", 0);
-        setupTab(tabSettings, "SETTINGS", 1);
-        playerControlsButton.setTitle("Playing controls");
+        setupTab(tabPlayer, tr("PLAYER"), 0);
+        setupTab(tabSettings, tr("SETTINGS"), 1);
+        playerControlsButton.setTitle(tr("Playing controls"));
         playerControlsButton.setComponentID("playerControlsButton");
-        playerControlsButton.setTooltip("Open playing controls");
+        playerControlsButton.setTooltip(tr("Open playing controls"));
         playerControlsButton.getProperties().set("gearIcon", true);
         playerControlsButton.onClick = [this] { selectPage(activePage == playingControlsPage ? 0 : playingControlsPage); };
         backToPlayer.onClick = [this] { selectPage(0); };
@@ -2847,16 +2882,16 @@ public:
 
         modeToggle.setClickingTogglesState(true);
         modeToggle.setToggleState(true, juce::dontSendNotification);
-        modeToggle.setButtonText("LABELS: NOTE");
+        modeToggle.setButtonText(tr("LABELS: NOTE"));
         modeToggle.getProperties().set("accentColour", static_cast<int>(Palette::amber));
         modeToggle.onClick = [this]
         {
             const bool notes = modeToggle.getToggleState();
             guitarStage.setShowNoteNames(notes);
-            modeToggle.setButtonText(notes ? "LABELS: NOTE" : "LABELS: FRET");
+            modeToggle.setButtonText(notes ? tr("LABELS: NOTE") : tr("LABELS: FRET"));
         };
 
-        panicButton.setButtonText("PANIC");
+        panicButton.setButtonText(tr("PANIC"));
         panicButton.getProperties().set("accentColour", static_cast<int>(Palette::rose));
         panicButton.onClick = [this] { if (panicCallback) panicCallback(); };
 
@@ -2897,7 +2932,7 @@ public:
         backToPlayer.setVisible(showingControls);
         playerControlsButton.setVisible(activePage != 1);
         playerControlsButton.setToggleState(showingControls, juce::dontSendNotification);
-        playerControlsButton.setTooltip(showingControls ? "Return to Player" : "Open playing controls");
+        playerControlsButton.setTooltip(showingControls ? tr("Return to Player") : tr("Open playing controls"));
         settingsViewport.setVisible(activePage == 1);
         if (activePage == 1) tuningCcPage.syncState(snapshot);
         repaint();
@@ -3059,7 +3094,7 @@ private:
         const int activeCapo = readParam("capoOn", 0.f) >= 0.5f
             ? std::clamp(static_cast<int>(std::lround(readParam("capoFret", 2.f))), 1, 12)
             : 0;
-        const juce::String capoLabel = activeCapo > 0 ? "Capo: F" + juce::String(activeCapo) : "Capo: OFF";
+        const juce::String capoLabel = activeCapo > 0 ? tr("Capo: F") + juce::String(activeCapo) : tr("Capo: OFF");
         if (capoButton.getButtonText() != capoLabel)
             capoButton.setButtonText(capoLabel);
 
@@ -3107,7 +3142,7 @@ private:
         g.fillRoundedRectangle(16.f, 12.f, 4.f, 24.f, 2.f);
 
         g.setColour(juce::Colour(Palette::inkPrimary));
-        g.setFont(juce::Font(juce::FontOptions("Segoe UI", 16.f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(uiFontFamily(), 16.f, juce::Font::bold)));
         g.drawText(model.title, 28, 7, 300, 20, juce::Justification::centredLeft);
 
         g.setColour(juce::Colour(Palette::inkSecondary));
@@ -3116,7 +3151,7 @@ private:
 
         g.setColour(juce::Colour(Palette::inkMuted));
         g.setFont(juce::Font(juce::FontOptions("Consolas", 9.5f, juce::Font::bold)));
-        g.drawText("OUT", 1010, 10, 28, 28, juce::Justification::centredLeft);
+        g.drawText(tr("OUT"), 1010, 10, 28, 28, juce::Justification::centredLeft);
 
         constexpr int segments = 18;
         const float startX = 1042.f;
@@ -3164,50 +3199,50 @@ private:
 
         float cursorX = 24.f;
         const float muteVal = readParam("mute", 0.f);
-        juce::String artName = "Sustain";
+        juce::String artName = tr("Sustain");
         uint32_t artCol = Palette::amber;
         if (snapshot.articulation == 2 || (snapshot.articulation == 0 && muteVal >= 0.5f))
         {
-            artName = "Palm Mute";
+            artName = tr("Palm Mute");
             artCol = Palette::rose;
         }
         else if (snapshot.articulation == 3)
         {
-            artName = "Tapping";
+            artName = tr("Tapping");
             artCol = Palette::emerald;
         }
-        cursorX = drawPill(cursorX, "ARTICULATION", artName, artCol);
+        cursorX = drawPill(cursorX, tr("ARTICULATION"), artName, artCol);
 
         const bool strumming = readParam("strum", 0.f) >= .5f && readParam("mpe", 0.f) < .5f
             && readParam("midiGuitar", 0.f) < .5f;
         if (strumming)
-            cursorX = drawPill(cursorX, "MODE", "Strum", Palette::emerald);
+            cursorX = drawPill(cursorX, tr("MODE"), tr("Strum"), Palette::emerald);
         else
         {
-            juce::String legName = "Hammer / Pull";
+            juce::String legName = tr("Hammer / Pull");
             uint32_t legCol = Palette::sky;
             if (snapshot.legatoMode == 0)
             {
-                legName = "Off";
+                legName = tr("Off");
                 legCol = Palette::inkSecondary;
             }
             else if (snapshot.legatoMode >= 2 && snapshot.legatoMode < static_cast<int>(legatoKeys.size()))
             {
-                legName = juce::String(legatoNames[snapshot.legatoMode]) + " " + juce::String(juce::roundToInt(snapshot.slideMs)) + " ms";
+                legName = juce::String(legatoNames[snapshot.legatoMode]) + " " + juce::String(juce::roundToInt(snapshot.slideMs)) + tr(" ms");
             }
-            cursorX = drawPill(cursorX, snapshot.heldLegatoKey < 0 ? "LEGATO" : "LEGATO HOLD", legName, legCol);
+            cursorX = drawPill(cursorX, snapshot.heldLegatoKey < 0 ? tr("LEGATO") : tr("LEGATO HOLD"), legName, legCol);
         }
 
         const int hp = static_cast<int>(std::lround(readParam("handPos", 0.f)));
         const int ccHp = static_cast<int>(std::lround(readParam("ccHandPos", 20.f)));
         const int effStart = hp == 0 ? snapshot.capoFret : std::max(hp, snapshot.capoFret);
         const juce::String posTxt = (hp == 0 && snapshot.capoFret == 0
-                ? juce::String("Open (0-4)")
-                : "Fret " + juce::String(effStart) + "-" + juce::String(std::min(24, effStart + 4)))
+                ? tr("Open (0-4)")
+                : tr("Fret ") + juce::String(effStart) + "-" + juce::String(std::min(24, effStart + 4)))
             + (ccHp > 0 ? " | CC " + juce::String(ccHp) : "");
-        cursorX = drawPill(cursorX, "POSITION", posTxt, Palette::sky);
+        cursorX = drawPill(cursorX, tr("POSITION"), posTxt, Palette::sky);
         if (snapshot.capoFret > 0)
-            cursorX = drawPill(cursorX, "CAPO", "Fret " + juce::String(snapshot.capoFret), Palette::amber);
+            cursorX = drawPill(cursorX, tr("CAPO"), tr("Fret ") + juce::String(snapshot.capoFret), Palette::amber);
 
         // Compact active notes readout on right
         juce::String activeNotes;
@@ -3238,10 +3273,10 @@ private:
     void drawStatusBar(juce::Graphics& g) const
     {
         const double sr = processor.getSampleRate();
-        const juce::String srText = sr > 0.0 ? juce::String(sr / 1000.0, 1) + " kHz" : "Audio idle";
+        const juce::String srText = sr > 0.0 ? juce::String(sr / 1000.0, 1) + " kHz" : tr("Audio idle");
         g.setColour(juce::Colour(Palette::inkMuted));
         g.setFont(juce::Font(juce::FontOptions("Consolas", 9.5f, juce::Font::plain)));
-        g.drawText(model.title + "  |  24 Frets  |  " + srText,
+        g.drawText(model.title + tr("  |  24 Frets  |  ") + srText,
                    16, 598, 1168, 16, juce::Justification::centredLeft);
     }
 
@@ -3255,20 +3290,20 @@ private:
 
     static constexpr int playingControlsPage = 2;
     juce::TextButton tabPlayer, tabSettings;
-    juce::TextButton playerControlsButton, backToPlayer{"Back to Player"};
+    juce::TextButton playerControlsButton, backToPlayer{tr("Back to Player")};
     juce::Component playerContent, settingsContent;
     juce::Viewport settingsViewport;
     juce::Label midiSetupTitle, displaySetupTitle;
     juce::ComboBox orientationChoice;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> orientationAttachment;
-    juce::TextButton capoButton {"Capo: OFF"};
+    juce::TextButton capoButton {tr("Capo: OFF")};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> capoAttachment;
     juce::TextButton modeToggle, panicButton;
-    juce::TextButton midiMode {"MIDI Guitar: OFF"};
-    juce::TextButton mpeMode {"MPE: OFF"};
+    juce::TextButton midiMode {tr("MIDI Guitar: OFF")};
+    juce::TextButton mpeMode {tr("MPE: OFF")};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> modeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> mpeAttachment;
-    juce::TextButton keyLeft{"<"}, keyFit{"Fit"}, keyRight{">"};
+    juce::TextButton keyLeft{"<"}, keyFit{tr("Fit")}, keyRight{">"};
 
     FullGuitarStage guitarStage;
     SettingsSubpage settingsPage;

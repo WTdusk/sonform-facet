@@ -476,6 +476,20 @@ static void benchmark(double rate, int block, bool strum)
 
 int main(int argc, char** argv)
 {
+    // The checks locate controls by their visible text, so pin the UI language to English:
+    // otherwise the same binary would pass on an English machine and fail on a Chinese one.
+    // The --preview modes render the editor as screenshots, so they keep the caller's language.
+    const bool previewMode = argc >= 2 && juce::String (argv[1]).startsWith ("--preview");
+
+    if (! previewMode)
+    {
+       #if JUCE_WINDOWS
+        _putenv_s ("FACET_UI_LANG", "en");
+       #else
+        setenv ("FACET_UI_LANG", "en", 1);
+       #endif
+    }
+
     juce::ScopedJuceInitialiser_GUI gui;
     if (argc == 2 && juce::String(argv[1]) == "--benchmark")
     {
@@ -508,7 +522,7 @@ int main(int argc, char** argv)
         if (juce::String(argv[1]) == "--preview-keyswitches")
         {
             ui.selectPage(1);
-            auto* reset = findControl<juce::TextButton>(*editor, "Reset Keyswitches");
+            auto* reset = findControl<juce::TextButton>(*editor, facet::text::tr("Reset Keyswitches"));
             if (!reset) return 1;
             preview = reset->getParentComponent();
         }

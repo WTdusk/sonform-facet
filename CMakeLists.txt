@@ -1,4 +1,17 @@
 cmake_minimum_required(VERSION 3.22)
+
+# macOS: default to a deployment target that matches the JUCE baseline, and allow a
+# universal binary so the same .component runs on Apple silicon and Intel Macs.
+if(APPLE)
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+    endif()
+    option(FACET_UNIVERSAL_BINARY "Build a universal (arm64 + x86_64) macOS binary" OFF)
+    if(FACET_UNIVERSAL_BINARY AND NOT CMAKE_OSX_ARCHITECTURES)
+        set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures" FORCE)
+    endif()
+endif()
+
 project(Facet VERSION 0.4.2 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 
@@ -15,9 +28,9 @@ if(FACET_PLUGIN)
     add_subdirectory("JUCE-9.0.2" juce EXCLUDE_FROM_ALL)
     juce_add_plugin(Facet COMPANY_NAME "WTdusk"
         BUNDLE_ID com.sonform.facet PLUGIN_MANUFACTURER_CODE Hpmd PLUGIN_CODE Tfac
-        PRODUCT_NAME "SONFORM Facet" PLUGIN_NAME "SONFORM: Facet" FORMATS VST3 Standalone
+        PRODUCT_NAME "SONFORM Facet" PLUGIN_NAME "SONFORM: Facet" FORMATS VST3 AU Standalone
         IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE COPY_PLUGIN_AFTER_BUILD FALSE)
-    target_sources(Facet PRIVATE Plugin.cpp FacetEditor.h FretboardState.h FacetMpe.h FacetKeyswitchMap.h)
+    target_sources(Facet PRIVATE Plugin.cpp FacetLocalisation.h FacetEditor.h FretboardState.h FacetMpe.h FacetKeyswitchMap.h)
     # Keep the existing standalone device and instrument settings file.
     target_compile_definitions(Facet_Standalone PRIVATE JUCE_STANDALONE_SETTINGS_NAME="SONFORM Telecaster FACGCE")
     target_compile_definitions(Facet PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
