@@ -4,6 +4,9 @@
 #include "FacetEditor.h"
 #include "FacetL10n.h"
 #include "FacetMpe.h"
+#include <algorithm>
+#include <cstring>
+#include <iterator>
 
 class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater
 {
@@ -88,6 +91,7 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
     FacetKeyswitchMap::Notes audioKeyswitches = FacetKeyswitchMap::defaults;
     // Remember note-on routing across remaps so the original hold receives its note-off.
     std::array<std::array<uint8_t, 128>, 16> activeKeyswitches{};
+    std::array<std::array<uint8_t, 128>, 16> activeKeyswitchCounts{};
 
     struct PendingStroke
     {
@@ -107,18 +111,45 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
     bool handleKeyswitch(const juce::MidiMessage& msg)
     {
         const int channel = msg.getChannel();
-        auto& active = activeKeyswitches[channel - 1][msg.getNoteNumber()];
+        const int note = msg.getNoteNumber();
+        if (channel < 1 || channel > 16 || note < 0 || note >= 128) return false;
+        auto& active = activeKeyswitches[channel - 1][note];
+        auto& activeCount = activeKeyswitchCounts[channel - 1][note];
         if (msg.isNoteOff())
         {
             if (active == 0) return false;
+            if (activeCount > 1)
+            {
+                --activeCount;
+                return true;
+            }
             guitar.releaseLegatoHolds(channel, active - 1);
             active = 0;
+            activeCount = 0;
             return true;
         }
 
-        const int action = active == 0 ? FacetKeyswitchMap::actionFor(audioKeyswitches, msg.getNoteNumber(), guitar.isStrumming()) : active - 1;
-        if (action < 0) return false;
-        active = static_cast<uint8_t>(action + 1);
+        const int action = FacetKeyswitchMap::actionFor(audioKeyswitches, note, guitar.isStrumming());
+        if (action < 0)
+        {
+            if (active != 0)
+            {
+                guitar.releaseLegatoHolds(channel, active - 1);
+                active = 0;
+                activeCount = 0;
+            }
+            return false;
+        }
+        if (active == static_cast<uint8_t>(action + 1))
+        {
+            if (activeCount < 255) ++activeCount;
+        }
+        else
+        {
+            if (active != 0) guitar.releaseLegatoHolds(channel, active - 1);
+            active = static_cast<uint8_t>(action + 1);
+            activeCount = 1;
+        }
         if (!FacetKeyswitchMap::isActionEnabled(action, guitar.isStrumming())) return true;
         if (mpeMode && (channel != 1 || (!isHoldLegatoKey(action) && (action < 23 || action > 28))))
             return true;
@@ -152,11 +183,13 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
     std::atomic<float>* ccVolume = state.getRawParameterValue("ccVolume");
     std::atomic<float>* ccTone = state.getRawParameterValue("ccTone");
 
-    // Lock-free MIDI CC -> APVTS sync slots (-1 = no pending update)
-    std::atomic<float> pendingHandPos{-1.f};
-    std::atomic<float> pendingMute{-1.f};
-    std::atomic<float> pendingVolume{-1.f};
-    std::atomic<float> pendingTone{-1.f};
+    // Keep the value and generation together when publishing from the audio thread.
+    std::atomic<uint32_t> stateGeneration{1};
+    std::atomic<uint64_t> pendingHandPos{0};
+    std::atomic<uint64_t> pendingMute{0};
+    std::atomic<uint64_t> pendingVolume{0};
+    std::atomic<uint64_t> pendingTone{0};
+    juce::CriticalSection stateRecallLock;
 
     double sampleRateHz = 48000.0;
     double toneState = 0.0;
@@ -166,10 +199,13 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
     juce::SmoothedValue<float> smoothTone {1.0f};
     juce::SmoothedValue<float> smoothPickup {0.0f};
 
+    friend juce::MidiKeyboardState& facetKeyboardStateForChecks(juce::AudioProcessor&);
     juce::MidiKeyboardState keyboardState;
     AtomicFretboardState fretboardState;
     juce::AbstractFifo uiFifo {64};
     std::array<UiEvent, 64> uiQueue {};
+    std::array<int, 6> uiFretNotes{-1, -1, -1, -1, -1, -1};
+    std::array<int, 6> uiFretChannels{};
 
     static int defaultOpenMidi(int s) noexcept
     {
@@ -178,12 +214,16 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
 
     void handleAsyncUpdate() override
     {
-        auto applyNorm = [&](const char* id, std::atomic<float>& slot)
+        const juce::ScopedLock lock(stateRecallLock);
+        auto applyNorm = [&](const char* id, std::atomic<uint64_t>& slot)
         {
-            const float val = slot.exchange(-1.f, std::memory_order_relaxed);
-            if (val >= 0.f)
-                if (auto* p = state.getParameter(id))
-                    p->setValueNotifyingHost(std::clamp(val, 0.f, 1.f));
+            const auto pending = slot.exchange(0, std::memory_order_relaxed);
+            if (pending == 0 || (pending >> 32) != stateGeneration.load(std::memory_order_acquire)) return;
+            const auto bits = static_cast<uint32_t>(pending);
+            float value;
+            std::memcpy(&value, &bits, sizeof(value));
+            if (auto* p = state.getParameter(id))
+                p->setValueNotifyingHost(std::clamp(value, 0.f, 1.f));
         };
         applyNorm("handPos", pendingHandPos);
         applyNorm("mute", pendingMute);
@@ -213,6 +253,13 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
         guitar.setHandPosition(pos);
     }
 
+    void releaseUiFret(int string) noexcept
+    {
+        if (uiFretNotes[string] < 0) return;
+        guitar.off(uiFretChannels[string], uiFretNotes[string], 0.f, false);
+        uiFretNotes[string] = -1;
+    }
+
     void drainUiEvents() noexcept
     {
         const int ready = uiFifo.getNumReady();
@@ -225,13 +272,15 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
                 case UiEvent::Kind::fretPluck:
                 {
                     if (ev.a < 0 || ev.a >= 6 || ev.b < guitar.currentCapo() || ev.b > 24) break;
+                    releaseUiFret(ev.a);
                     const int note = guitar.stringOpenMidi(ev.a) + ev.b;
-                    if (mpeMode)
-                        guitar.on(FacetEngine::firstEditorChannel + ev.a, note, ev.vel, ev.a);
-                    else if (guitar.isStrumming())
-                        guitar.inputNote(ev.a + 2, note, ev.vel, false);
+                    const int channel = mpeMode ? FacetEngine::firstEditorChannel + ev.a : ev.a + 2;
+                    if (guitar.isStrumming() && !mpeMode)
+                        guitar.inputNote(channel, note, ev.vel, false, false, false);
                     else
-                        guitar.on(ev.a + 2, note, ev.vel);
+                        guitar.on(channel, note, ev.vel, ev.a, false);
+                    uiFretNotes[ev.a] = note;
+                    uiFretChannels[ev.a] = channel;
                     fretboardState.lastString.store(ev.a, std::memory_order_relaxed);
                     fretboardState.lastFret.store(ev.b, std::memory_order_relaxed);
                     fretboardState.lastNote.store(note, std::memory_order_relaxed);
@@ -239,9 +288,7 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
                 }
                 case UiEvent::Kind::fretRelease:
                 {
-                    if (ev.a < 0 || ev.a >= 6 || ev.b < guitar.currentCapo() || ev.b > 24) break;
-                    const int note = guitar.stringOpenMidi(ev.a) + ev.b;
-                    guitar.off(mpeMode ? FacetEngine::firstEditorChannel + ev.a : ev.a + 2, note, 0.f);
+                    if (ev.a >= 0 && ev.a < 6) releaseUiFret(ev.a);
                     break;
                 }
                 case UiEvent::Kind::keyswitch:
@@ -264,9 +311,11 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
                 case UiEvent::Kind::panic:
                 {
                     pendingStroke = {};
+                    uiFretNotes.fill(-1);
                     for (int ch = 1; ch <= inputChannelCount; ++ch)
                         guitar.silence(ch);
                     activeKeyswitches = {};
+                    activeKeyswitchCounts = {};
                     if (mpeMode) mpe.panic(guitar);
                     break;
                 }
@@ -355,6 +404,10 @@ public:
     {
         sampleRateHz = std::max(8000.0, rate);
         guitar.prepare(sampleRateHz);
+        activeKeyswitches = {};
+        activeKeyswitchCounts = {};
+        pendingStroke = {};
+        uiFretNotes.fill(-1);
         screenMidi.ensureSize(2048);
         mpe.reset(static_cast<int>(mpeBendRange->load()));
         syncTuningsAndHandPos();
@@ -366,9 +419,17 @@ public:
     }
     void reset() override
     {
+        stateGeneration.fetch_add(1, std::memory_order_release);
+        pendingHandPos.store(0, std::memory_order_relaxed);
+        pendingMute.store(0, std::memory_order_relaxed);
+        pendingVolume.store(0, std::memory_order_relaxed);
+        pendingTone.store(0, std::memory_order_relaxed);
+        pendingStroke = {};
+        uiFretNotes.fill(-1);
         guitar.reset();
         mpe.panic(guitar);
         activeKeyswitches = {};
+        activeKeyswitchCounts = {};
         keyboardState.reset();
         toneState = 0.0;
         lastTone = -1;
@@ -383,6 +444,7 @@ public:
     void processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
     {
         juce::ScopedNoDenormals guard;
+        const auto ccGeneration = stateGeneration.load(std::memory_order_acquire);
         syncTuningsAndHandPos();
 
         const float pickupVal = pickup->load();
@@ -407,6 +469,8 @@ public:
                 guitar.pitchWheel(ch, 8192);
             }
             activeKeyswitches = {};
+            activeKeyswitchCounts = {};
+            uiFretNotes.fill(-1);
             guitarMode = newMode;
             lowStringFirst = newLowFirst;
             if (newMpe || mpeMode)
@@ -421,8 +485,15 @@ public:
         }
         mpe.setMemberRange(guitar, newMpeRange);
         guitar.setMelodyFirst(!guitarMode && !mpeMode && stringIntent->load() >= .5f);
-        guitar.setStrum(!guitarMode && !mpeMode && strumMode->load() >= 0.5f,
-                        strumTime->load(), static_cast<int>(strumRange->load()));
+        const bool newStrum = !guitarMode && !mpeMode && strumMode->load() >= 0.5f;
+        if (newStrum != guitar.isStrumming())
+        {
+            activeKeyswitches = {};
+            activeKeyswitchCounts = {};
+            pendingStroke = {};
+            uiFretNotes.fill(-1);
+        }
+        guitar.setStrum(newStrum, strumTime->load(), static_cast<int>(strumRange->load()));
         guitar.setMute(muteVal);
         const float hostSlideMs = slideTime->load(std::memory_order_relaxed);
         if (hostSlideMs != lastHostSlideMs && guitar.baseLegatoMode() >= 2)
@@ -435,10 +506,8 @@ public:
         pendingStroke = {};
         drainUiEvents();
         screenMidi.clear();
-        if (mpeMode && audio.getNumSamples() > 0)
-            keyboardState.processNextMidiBuffer(screenMidi, 0, audio.getNumSamples(), true);
-        else
-            keyboardState.processNextMidiBuffer(midi, 0, audio.getNumSamples(), audio.getNumSamples() > 0);
+        if (audio.getNumSamples() > 0)
+            keyboardState.processNextMidiBuffer(mpeMode ? screenMidi : midi, 0, audio.getNumSamples(), true);
 
         const int mapHand = static_cast<int>(std::lround(ccHandPos->load(std::memory_order_relaxed)));
         const int mapMute = static_cast<int>(std::lround(ccMute->load(std::memory_order_relaxed)));
@@ -472,6 +541,13 @@ public:
         };
 
         bool ccTriggered = false;
+        auto queueCc = [&](std::atomic<uint64_t>& slot, float value)
+        {
+            uint32_t bits;
+            std::memcpy(&bits, &value, sizeof(bits));
+            slot.store((static_cast<uint64_t>(ccGeneration) << 32) | bits, std::memory_order_relaxed);
+            ccTriggered = true;
+        };
         auto screenEvent = screenMidi.begin();
         const auto screenEnd = screenMidi.end();
         auto playScreenUntil = [&](int end)
@@ -491,16 +567,19 @@ public:
                     guitar.off(1, note, msg.getFloatVelocity(), false);
             }
         };
-        for (const auto meta : midi)
+        auto dispatch = [&](const juce::MidiMessage& msg)
         {
-            playScreenUntil(meta.samplePosition - 1);
-            render(juce::jlimit(0, audio.getNumSamples(), meta.samplePosition));
-            if (meta.numBytes > 3) continue;
-            const auto msg = meta.getMessage();
             const int ch = msg.getChannel();
-            if ((msg.isAllSoundOff() || msg.isAllNotesOff()) && ch >= 1)
-                activeKeyswitches[ch - 1].fill(0);
-            if ((msg.isNoteOn() || msg.isNoteOff()) && handleKeyswitch(msg)) continue;
+            if (msg.isAllSoundOff() || msg.isAllNotesOff())
+            {
+                pendingStroke = {};
+                if (ch >= 1 && ch <= 16)
+                {
+                    activeKeyswitches[ch - 1].fill(0);
+                    activeKeyswitchCounts[ch - 1].fill(0);
+                }
+            }
+            if ((msg.isNoteOn() || msg.isNoteOff()) && handleKeyswitch(msg)) return;
             if (mpeMode)
             {
                 if (msg.isNoteOn() || msg.isNoteOff())
@@ -521,7 +600,7 @@ public:
                         else
                             mpe.noteOff(guitar, msg);
                     }
-                    continue;
+                    return;
                 }
                 const auto result = mpe.handleExpression(guitar, msg);
                 if (result == FacetMpe::MessageResult::notesCleared)
@@ -529,7 +608,7 @@ public:
                     if (ch == 1) guitar.releaseLegatoHolds(1);
                     clearMpeKeyboardNotes(ch);
                 }
-                if (result != FacetMpe::MessageResult::passThrough) continue;
+                if (result != FacetMpe::MessageResult::passThrough) return;
             }
             if (msg.isAllSoundOff()) guitar.silence(ch);
             else if (msg.isAllNotesOff()) guitar.off(ch, -1);
@@ -541,30 +620,41 @@ public:
                 fretboardState.lastCcNum.store(cc, std::memory_order_relaxed);
                 fretboardState.lastCcVal.store(val, std::memory_order_relaxed);
 
+                if (!mpeMode && cc == 121)
+                {
+                    guitar.pitchWheel(ch, 8192);
+                    guitar.setSustainPedal(ch, false);
+                    guitar.releaseLegatoHolds(ch);
+                    if (ch >= 1 && ch <= 16)
+                    {
+                        activeKeyswitches[ch - 1].fill(0);
+                        activeKeyswitchCounts[ch - 1].fill(0);
+                    }
+                    return;
+                }
+                if (!mpeMode && cc == 64 && cc != mapHand && cc != mapMute && cc != mapVol && cc != mapTone)
+                    guitar.setSustainPedal(ch, val >= 64);
+
                 if (mapHand > 0 && cc == mapHand)
                 {
                     const int pos = std::clamp(static_cast<int>(std::lround(norm * 20.f)), 0, 20);
                     guitar.setHandPosition(pos);
-                    pendingHandPos.store(static_cast<float>(pos) / 20.f, std::memory_order_relaxed);
-                    ccTriggered = true;
+                    queueCc(pendingHandPos, static_cast<float>(pos) / 20.f);
                 }
                 if (mapMute > 0 && cc == mapMute)
                 {
                     guitar.setMute(norm);
-                    pendingMute.store(norm, std::memory_order_relaxed);
-                    ccTriggered = true;
+                    queueCc(pendingMute, norm);
                 }
                 if (mapVol > 0 && cc == mapVol)
                 {
                     smoothVolume.setTargetValue(norm);
-                    pendingVolume.store(norm, std::memory_order_relaxed);
-                    ccTriggered = true;
+                    queueCc(pendingVolume, norm);
                 }
                 if (mapTone > 0 && cc == mapTone)
                 {
                     smoothTone.setTargetValue(norm);
-                    pendingTone.store(norm, std::memory_order_relaxed);
-                    ccTriggered = true;
+                    queueCc(pendingTone, norm);
                 }
             }
             else if (msg.isNoteOn())
@@ -577,7 +667,55 @@ public:
                 guitar.off(ch, msg.getNoteNumber(), msg.getFloatVelocity(), false);
             }
             else if (msg.isPitchWheel()) guitar.pitchWheel(ch, msg.getPitchWheelValue());
+        };
 
+        auto noteOnTier = [&](int note)
+        {
+            const int action = FacetKeyswitchMap::actionFor(audioKeyswitches, note, guitar.isStrumming());
+            if (action < 0) return 2;
+            return FacetKeyswitchMap::isStrumAction(action) ? 3 : 1;
+        };
+
+        const auto midiEnd = midi.end();
+        for (auto event = midi.begin(); event != midiEnd;)
+        {
+            const int position = (*event).samplePosition;
+            playScreenUntil(position - 1);
+            render(juce::jlimit(0, audio.getNumSamples(), position));
+            const auto batchBegin = event++;
+            while (event != midiEnd && (*event).samplePosition == position) ++event;
+            if (std::next(batchBegin) == event)
+            {
+                const auto meta = *batchBegin;
+                if (meta.numBytes <= 3) dispatch(meta.getMessage());
+                continue;
+            }
+
+            // Replay the buffer in place. Note-offs inherit the tier of their preceding
+            // note-on on the same channel and pitch, preserving the order within that tier.
+            for (int tier = 0; tier <= 3; ++tier)
+            {
+                std::array<std::array<uint8_t, 128>, 16> lastOnTier{};
+                for (auto it = batchBegin; it != event; ++it)
+                {
+                    const auto meta = *it;
+                    if (meta.numBytes > 3) continue;
+                    const auto msg = meta.getMessage();
+                    const int ch = msg.getChannel();
+                    const int note = msg.getNoteNumber();
+                    const bool validMidi = ch >= 1 && ch <= 16 && note >= 0 && note < 128;
+                    int eventTier = 0;
+                    if (msg.isNoteOn())
+                    {
+                        eventTier = noteOnTier(note);
+                        if (validMidi)
+                            lastOnTier[ch - 1][note] = static_cast<uint8_t>(eventTier);
+                    }
+                    else if (msg.isNoteOff() && validMidi)
+                        eventTier = lastOnTier[ch - 1][note];
+                    if (eventTier == tier) dispatch(msg);
+                }
+            }
         }
         playScreenUntil(audio.getNumSamples());
         render(audio.getNumSamples());
@@ -630,8 +768,19 @@ public:
                 restored.removeProperty("facetKeyswitchNotes", nullptr);
                 for (const auto* id : {"strum", "strumTime", "stringIntent", "strumRange", "mpe", "mpeBendRange", "mpeByString", "guitarOrientation", "uiLanguage"})
                     backfill(id);
+                const juce::ScopedLock lock(stateRecallLock);
+                pendingHandPos.store(0, std::memory_order_relaxed);
+                pendingMute.store(0, std::memory_order_relaxed);
+                pendingVolume.store(0, std::memory_order_relaxed);
+                pendingTone.store(0, std::memory_order_relaxed);
                 state.replaceState(restored);
+                stateGeneration.fetch_add(1, std::memory_order_release);
             }
     }
 };
+juce::MidiKeyboardState& facetKeyboardStateForChecks(juce::AudioProcessor& processor)
+{
+    return static_cast<FacetProcessor&>(processor).keyboardState;
+}
+
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new FacetProcessor(); }

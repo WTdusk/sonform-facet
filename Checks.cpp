@@ -111,6 +111,53 @@ static void checkFacetStrum()
     require(guitar.inputNote(1, 41, .85f, false) == 0 && guitar.stringView(0).held, "Normal picking after Strum");
 }
 
+static void checkDeferredStrum()
+{
+    FacetEngine guitar;
+    guitar.prepare(48000);
+    guitar.setStrum(true, 20.f);
+
+    guitar.inputNote(1, strumDownNote, .9f, false);
+    for (int i = 0; i < 240; ++i)
+        require(guitar.tick() == 0.f, "Deferred strum is silent while waiting for a chord");
+    guitar.inputNote(1, 41, .85f, false);
+    for (int i = 0; i < 72; ++i)
+        require(guitar.tick() == 0.f, "Deferred strum waits for chord notes to settle");
+    guitar.inputNote(1, 45, .85f, false);
+    for (int i = 0; i < 24; ++i) guitar.tick();
+    require(guitar.stringView(0).held, "The first chord note starts the settle window");
+    for (int i = 0; i < 192; ++i) guitar.tick();
+    require(guitar.stringView(1).held, "The deferred stroke includes staggered chord notes");
+
+    for (int earlyNote : {127, 41})
+    {
+        guitar.reset();
+        guitar.inputNote(1, strumDownNote, .9f, false);
+        for (int i = 0; i < 48; ++i) guitar.tick();
+        guitar.inputNote(1, earlyNote, .85f, false);
+        if (earlyNote == 41) guitar.off(1, earlyNote);
+        for (int i = 48; i < 288; ++i)
+            require(guitar.tick() == 0.f, "Deferred strum keeps waiting without a playable chord");
+        guitar.inputNote(1, 41, .85f, false);
+        for (int i = 0; i < 96; ++i) guitar.tick();
+        require(guitar.stringView(0).held, "Playable chord at 6 ms starts the deferred strum");
+    }
+
+    guitar.reset();
+    guitar.inputNote(1, strumDownNote, .9f, false);
+    for (int i = 0; i < 1200; ++i) guitar.tick();
+    guitar.inputNote(1, 41, .85f, false);
+    for (int i = 0; i < 960; ++i)
+        require(guitar.tick() == 0.f, "Expired stroke must not play a late chord");
+
+    guitar.reset();
+    guitar.inputNote(1, strumDownNote, .9f, false);
+    guitar.off(1, -1);
+    guitar.inputNote(1, 41, .85f, false);
+    for (int i = 0; i < 960; ++i)
+        require(guitar.tick() == 0.f, "All Notes Off cancels the deferred stroke");
+}
+
 static void checkPartialStrokesAndTransitions()
 {
     FacetEngine guitar;
@@ -151,6 +198,15 @@ static void checkPartialStrokesAndTransitions()
     guitar.inputNote(1, 0, .8f, false);
     guitar.tick();
     require(guitar.stringView(0).held, "Explicit stroke key overrides selected range");
+
+    guitar.reset();
+    guitar.setStrum(true, 30.f, 1); // Strings 6..4.
+    guitar.inputNote(1, 55, .8f, false);
+    guitar.inputNote(1, strumDownNote, .8f, false);
+    for (int i = 0; i <= 576; ++i) guitar.tick();
+    require(guitar.stringView(2).activeFret == 7 && guitar.stringView(3).activeFret == -1,
+            "Partial-range auto-voicing plays MIDI 55 on string four");
+
     guitar.setStrum(false, 30.f);
     guitar.reset();
     guitar.inputNote(2, 41, .8f, false);
@@ -426,18 +482,184 @@ static void checkFacetPalmMute()
     require(highBodyRatio > 0.18, "High-register palm mute must retain pitched body");
 }
 
+static void checkOverlappingNotesAndDecayedSlide()
+{
+    FacetEngine guitar;
+    guitar.prepare(48000);
+
+    // 1. Same-pitch overlapping Note-On/Off on ch 1 must keep the newer note held until final Note-Off.
+    const int s = guitar.inputNote(1, 60, .8f, false);
+    require(s >= 0, "Initial note on ch 1 allocates a string");
+    for (int i = 0; i < 480; ++i) guitar.tick();
+    guitar.inputNote(1, 60, .85f, false); // Overlapping second note before first Note-Off.
+    guitar.off(1, 60);                    // Stale Note-Off from first note.
+    float peak = 0.f;
+    for (int i = 0; i < 2400; ++i) peak = std::max(peak, std::abs(guitar.tick()));
+    require(guitar.stringView(s).held && peak > 0.01f, "Same-pitch overlap keeps retriggered note held and audible");
+    guitar.off(1, 60);                    // Final Note-Off releases the note.
+    require(!guitar.stringView(s).held, "Final Note-Off releases overlapping same-pitch note");
+
+    // 2. Same-pitch overlap on a dedicated string channel (ch 2 -> string 6).
+    guitar.reset();
+    require(guitar.inputNote(2, 45, .8f, false) == 0, "Dedicated ch 2 allocates low string");
+    for (int i = 0; i < 240; ++i) guitar.tick();
+    guitar.inputNote(2, 45, .85f, false);
+    guitar.off(2, 45);
+    require(guitar.stringView(0).held, "Dedicated channel same-pitch overlap survives stale Note-Off");
+    guitar.off(2, 45);
+    require(!guitar.stringView(0).held, "Dedicated channel final Note-Off releases note");
+
+    guitar.reset();
+    guitar.setLegatoMode(2, 80.f);
+    guitar.inputNote(2, 45, .8f, false);
+    guitar.inputNote(2, 45, .8f, false);
+    guitar.inputNote(2, 48, .8f, false);
+    guitar.off(2, 48);
+    require(guitar.stringView(0).activeFret == 4, "Releasing the upper fret returns to the lower fret");
+    guitar.off(2, 45);
+    require(guitar.stringView(0).held, "Lower fret retains its second hold after a pull-off");
+    guitar.off(2, 45);
+    require(!guitar.stringView(0).held, "Final release clears the lower fret");
+
+    // 3. Slide mode: normal soft slide still slides; decayed long-held note falls back to pluck.
+    guitar.reset();
+    guitar.inputNote(1, 25, .8f, false); // Slide mode.
+    const int sSoft = guitar.inputNote(1, 62, .2f, false);
+    for (int i = 0; i < 4800; ++i) guitar.tick(); // 100 ms
+    guitar.inputNote(1, 64, .2f, false);
+    require(guitar.stringView(sSoft).slideFromFret >= 0, "Normal soft slide still slides while ringing");
+
+    guitar.reset();
+    guitar.inputNote(1, 25, .8f, false); // Slide mode.
+    const int sDecayed = guitar.inputNote(1, 62, .8f, false);
+    for (int i = 0; i < 48000 * 14; ++i) guitar.tick(); // Decayed well below audible threshold.
+    guitar.inputNote(1, 64, .8f, false);
+    float decayedPeak = 0.f;
+    for (int i = 0; i < 2400; ++i) decayedPeak = std::max(decayedPeak, std::abs(guitar.tick()));
+    require(guitar.stringView(sDecayed).held && guitar.stringView(sDecayed).slideFromFret == -1
+            && decayedPeak > 0.01f, "Overlapping slide after decayed note falls back to audible pluck");
+}
+
+static void checkTappingPullOffs()
+{
+    FacetEngine guitar;
+    guitar.prepare(48000);
+    constexpr int string = 4;
+    constexpr int channel = 6;
+    constexpr int lower = 62;
+    constexpr int higher = 67;
+    const int lowerFret = lower - guitar.stringOpenMidi(string);
+    const int higherFret = higher - guitar.stringOpenMidi(string);
+
+    guitar.inputNote(1, 28, .8f, false); // Tapping.
+    guitar.inputNote(channel, higher, .8f, false);
+    require(guitar.stringView(string).activeFret == higherFret, "Tapping starts on the higher fret");
+    for (int i = 0; i < 240; ++i) guitar.tick();
+    guitar.inputNote(channel, lower, .8f, false);
+    require(guitar.stringView(string).activeFret == lowerFret, "Overlapping lower tap immediately pulls off");
+    float peak = 0.f;
+    for (int i = 0; i < 2400; ++i) peak = std::max(peak, std::abs(guitar.tick()));
+    require(guitar.stringView(string).held && peak > 0.01f, "Descending tapping pull-off stays held and audible");
+    guitar.off(channel, higher);
+    require(guitar.stringView(string).held && guitar.stringView(string).activeFret == lowerFret,
+            "Releasing the previous higher note keeps the lower tap held");
+
+    guitar.reset();
+    guitar.inputNote(1, 28, .8f, false);
+    guitar.inputNote(channel, lower, .8f, false);
+    for (int i = 0; i < 240; ++i) guitar.tick();
+    guitar.inputNote(channel, higher, .8f, false);
+    require(guitar.stringView(string).activeFret == higherFret, "Tapping a higher note switches frets");
+    for (int i = 0; i < 240; ++i) guitar.tick();
+    guitar.off(channel, higher);
+    require(guitar.stringView(string).held && guitar.stringView(string).activeFret == lowerFret,
+            "Releasing the higher tap pulls off to the held lower note");
+}
+
+static void checkSustainPedal()
+{
+    FacetEngine guitar;
+    guitar.prepare(48000);
+    guitar.setSustainPedal(1, true);
+    const int string = guitar.inputNote(1, 41, .8f, false);
+    require(string == 0, "Sustain test starts on the low string");
+    guitar.off(1, 41);
+    require(guitar.stringView(string).held, "Sustain pedal holds the released note");
+    guitar.setSustainPedal(1, false);
+    require(!guitar.stringView(string).held, "Pedal up releases the sustained note");
+
+    guitar.setStrum(true, 30.f);
+    guitar.setSustainPedal(1, true);
+    guitar.inputNote(1, 41, .8f, false);
+    guitar.inputNote(1, 46, .8f, false);
+    guitar.off(1, 41);
+    guitar.off(1, 46);
+    guitar.inputNote(1, strumDownNote, .9f, false);
+    float peak = 0.f;
+    for (int i = 0; i < 512; ++i)
+        peak = std::max(peak, std::abs(guitar.tick()));
+    require(peak > .01f && guitar.stringView(0).held && guitar.stringView(1).held,
+            "Strum sounds the chord held by the sustain pedal");
+    guitar.setSustainPedal(1, false);
+    require(!guitar.stringView(0).held && !guitar.stringView(1).held,
+            "Pedal up releases the strummed voices");
+    guitar.inputNote(1, strumDownNote, .9f, false);
+    for (int i = 0; i < 2048; ++i) guitar.tick();
+    require(!guitar.stringView(0).held && !guitar.stringView(1).held,
+            "Pedal up removes released keys from the next strum");
+
+    guitar.reset();
+    guitar.setSustainPedal(1, true);
+    guitar.inputNote(1, 41, .8f, false);
+    guitar.inputNote(1, 41, .8f, false);
+    guitar.off(1, 41);
+    guitar.inputNote(1, strumDownNote, .9f, false);
+    guitar.tick();
+    guitar.setSustainPedal(1, false);
+    require(guitar.stringView(0).held, "Pedal up keeps the overlapping key in the chord");
+    guitar.inputNote(1, strumDownNote, .9f, false);
+    guitar.tick();
+    require(guitar.stringView(0).held, "The overlapping key still sounds on the next stroke");
+    guitar.off(1, 41);
+    require(!guitar.stringView(0).held, "Final release damps the overlapping strum key");
+
+    guitar.setStrum(false, 32.f);
+    guitar.reset();
+    guitar.setSustainPedal(1, true);
+    guitar.inputNote(1, 60, .8f, false);
+    guitar.off(1, 60);
+    guitar.inputNote(1, 60, .8f, false);
+    guitar.off(1, 60);
+    require(guitar.stringView(4).held, "Pedal holds retriggered same-pitch note");
+    guitar.setSustainPedal(1, false);
+    require(!guitar.stringView(4).held, "Pedal up releases retriggered same-pitch note");
+
+    guitar.reset();
+    guitar.setMelodyFirst(true);
+    guitar.inputNote(1, 41, .8f, false);
+    guitar.inputNote(1, 41, .85f, false);
+    guitar.off(1, 41);
+    require(guitar.stringView(0).held, "Melody First same-sample overlap survives first Note-Off");
+    guitar.off(1, 41);
+    require(!guitar.stringView(0).held, "Melody First final Note-Off releases same-sample overlap");
+}
+
 int main()
 {
     try
     {
         checkFacetRouting();
         checkFacetStrum();
+        checkDeferredStrum();
         checkPartialStrokesAndTransitions();
         checkKeyboardStringIntent();
         checkSingleSlideMode();
         checkMomentaryLegato();
         checkFacetCapo();
         checkFacetPalmMute();
+        checkSustainPedal();
+        checkOverlappingNotesAndDecayedSlide();
+        checkTappingPullOffs();
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }
