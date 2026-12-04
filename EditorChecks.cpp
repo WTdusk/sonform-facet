@@ -112,15 +112,21 @@ static bool checkKeyswitchSettings(juce::AudioProcessor& processor, juce::Compon
 
 static bool checkStrumAudio()
 {
-    auto render = [](int trigger, int chordSample, int triggerSample)
+    auto render = [](int trigger, int chordSample, int triggerSample, bool heldInNormalMode = false)
     {
         std::unique_ptr<juce::AudioProcessor> plugin(createPluginFilter());
-        for (auto* param : plugin->getParameters())
-            if (auto* id = dynamic_cast<juce::AudioProcessorParameterWithID*>(param); id && id->paramID == "strum")
-                param->setValueNotifyingHost(1.f);
         plugin->prepareToPlay(48000, 2048);
         juce::AudioBuffer<float> audio(2, 2048);
         juce::MidiBuffer midi;
+        if (heldInNormalMode)
+        {
+            midi.addEvent(juce::MidiMessage::noteOn(1, trigger, .8f), 0);
+            plugin->processBlock(audio, midi);
+            midi.clear();
+        }
+        for (auto* param : plugin->getParameters())
+            if (auto* id = dynamic_cast<juce::AudioProcessorParameterWithID*>(param); id && id->paramID == "strum")
+                param->setValueNotifyingHost(1.f);
         if (trigger >= 0) midi.addEvent(juce::MidiMessage::noteOn(1, trigger, .8f), triggerSample);
         for (int note : {41, 45, 48, 55, 60, 64})
             midi.addEvent(juce::MidiMessage::noteOn(1, note, .8f), chordSample);
@@ -131,8 +137,177 @@ static bool checkStrumAudio()
     };
     return render(21, 32, 32) > 0.f && render(22, 32, 32) > 0.f
         && render(12, 32, 32) > 0.f && render(13, 32, 32) > 0.f
-        && render(21, 32, 33) > 0.f && render(21, 33, 32) == 0.f
+        && render(21, 32, 33) > 0.f && render(21, 33, 32) > 0.f
+        && render(21, 272, 32) > 0.f && render(21, 1500, 32) == 0.f
+        && render(12, 32, 32, true) > 0.f && render(13, 32, 32, true) > 0.f
         && render(-1, 32, 32) == 0.f;
+}
+
+static bool checkSameSampleKeyswitch()
+{
+    using Message = juce::MidiMessage;
+    auto render = [](int switchSample)
+    {
+        std::unique_ptr<juce::AudioProcessor> processor(createPluginFilter());
+        processor->prepareToPlay(48000, 1024);
+        juce::AudioBuffer<float> audio(2, 1024);
+        juce::MidiBuffer midi;
+        midi.addEvent(Message::noteOn(1, 41, .8f), 32);
+        if (switchSample >= 0) midi.addEvent(Message::noteOn(1, 27, .8f), switchSample);
+        processor->processBlock(audio, midi);
+        return audio;
+    };
+
+    const auto sameSample = render(32);
+    const auto palmMuted = render(31);
+    const auto unmuted = render(-1);
+    return sameSample.getMagnitude(0, 32) == 0.f && sameSample.getMagnitude(32, 992) > 0.f
+        && std::equal(sameSample.getReadPointer(0), sameSample.getReadPointer(0) + 1024,
+                      palmMuted.getReadPointer(0))
+        && !std::equal(sameSample.getReadPointer(0), sameSample.getReadPointer(0) + 1024,
+                       unmuted.getReadPointer(0));
+}
+
+static bool checkSameSampleRelease()
+{
+    using Message = juce::MidiMessage;
+    auto render = [](int note, bool release, bool sameSample)
+    {
+        std::unique_ptr<juce::AudioProcessor> processor(createPluginFilter());
+        processor->prepareToPlay(48000, 1024);
+        juce::AudioBuffer<float> audio(2, 1024);
+        juce::AudioBuffer<float> emptyAudio(2, 0);
+        juce::MidiBuffer midi;
+        midi.addEvent(Message::noteOn(2, note, .8f), 0);
+        if (!sameSample) processor->processBlock(emptyAudio, midi);
+
+        if (release)
+        {
+            // Exercise a batch larger than the old MIDI scratch capacity.
+            if (sameSample)
+                for (int i = 0; i < 256; ++i) midi.addEvent(Message::pitchWheel(1, 8192), 0);
+            midi.addEvent(Message::noteOff(2, note), 0);
+        }
+        if (note == holdSlideKey)
+        {
+            midi.addEvent(Message::noteOn(2, 45, .8f), 16);
+            midi.addEvent(Message::noteOn(2, 48, .5f), 96);
+        }
+        processor->processBlock(audio, midi);
+        return audio;
+    };
+
+    for (int note : {45, holdSlideKey})
+    {
+        const auto sameSample = render(note, true, true);
+        const auto released = render(note, true, false);
+        const auto held = render(note, false, false);
+        const auto* samples = sameSample.getReadPointer(0);
+        if (!std::equal(samples, samples + sameSample.getNumSamples(), released.getReadPointer(0))
+            || std::equal(samples, samples + sameSample.getNumSamples(), held.getReadPointer(0)))
+            return false;
+    }
+    return true;
+}
+
+juce::MidiKeyboardState& facetKeyboardStateForChecks(juce::AudioProcessor&);
+
+static bool checkZeroSampleKeyboardRelease()
+{
+    auto render = [](bool release, bool processEmpty)
+    {
+        std::unique_ptr<juce::AudioProcessor> processor(createPluginFilter());
+        processor->prepareToPlay(48000, 1024);
+        auto& keyboard = facetKeyboardStateForChecks(*processor);
+        juce::AudioBuffer<float> audio(2, 1024);
+        juce::MidiBuffer midi;
+        keyboard.noteOn(1, 60, .8f);
+        processor->processBlock(audio, midi);
+        if (audio.getMagnitude(0, 1024) == 0.f) return -1.f;
+        if (release) keyboard.noteOff(1, 60, 0.f);
+        if (processEmpty)
+        {
+            juce::AudioBuffer<float> emptyAudio(2, 0);
+            processor->processBlock(emptyAudio, midi);
+        }
+        processor->processBlock(audio, midi);
+        return audio.getMagnitude(512, 512);
+    };
+
+    const float released = render(true, false);
+    const float releasedAfterEmptyBlock = render(true, true);
+    const float held = render(false, false);
+    if (released >= 0.f && releasedAfterEmptyBlock == released && held > released) return true;
+    std::cerr << "Keyboard release levels " << released << ", " << releasedAfterEmptyBlock << ", " << held << '\n';
+    return false;
+}
+
+static bool checkUiStrokePanic()
+{
+    using Message = juce::MidiMessage;
+    auto render = [](int controller)
+    {
+        std::unique_ptr<juce::AudioProcessor> processor(createPluginFilter());
+        processor->prepareToPlay(48000, 1024);
+        for (auto* param : processor->getParameters())
+            if (auto* id = dynamic_cast<juce::AudioProcessorParameterWithID*>(param); id && id->paramID == "strum")
+                param->setValueNotifyingHost(1.f);
+
+        std::unique_ptr<juce::AudioProcessorEditor> editor(processor->createEditorAndMakeActive());
+        using namespace guitar_ui::l10n;
+        auto* stroke = findControl<juce::TextButton>(*editor, tr(Language::zh, downstroke));
+        if (!stroke) return -1.f;
+
+        juce::AudioBuffer<float> audio(2, 1024);
+        juce::MidiBuffer midi;
+        // Keep the chord on a different channel so panic on channel 1 cannot mask a stale stroke.
+        midi.addEvent(Message::noteOn(2, 41, .8f), 0);
+        processor->processBlock(audio, midi);
+        stroke->onClick();
+        if (controller > 0) midi.addEvent(Message::controllerEvent(1, controller, 0), 0);
+        processor->processBlock(audio, midi);
+        return audio.getMagnitude(0, 1024);
+    };
+
+    return render(0) > 0.f && render(120) == 0.f && render(123) == 0.f;
+}
+
+static bool checkResetAllControllers()
+{
+    using Message = juce::MidiMessage;
+    auto render = [](bool reset, bool centreWheel, bool releasePedal, bool changeArticulation)
+    {
+        std::unique_ptr<juce::AudioProcessor> processor(createPluginFilter());
+        processor->prepareToPlay(48000, 4096);
+        juce::AudioBuffer<float> audio(2, 4096);
+        juce::MidiBuffer midi;
+        midi.addEvent(Message::noteOn(1, 27, .8f), 0);
+        midi.addEvent(Message::controllerEvent(1, 64, 127), 0);
+        midi.addEvent(Message::pitchWheel(1, 16383), 0);
+        midi.addEvent(Message::noteOn(1, 41, .8f), 32);
+        midi.addEvent(Message::noteOff(1, 41), 128);
+        if (reset) midi.addEvent(Message::controllerEvent(1, 121, 0), 512);
+        if (centreWheel) midi.addEvent(Message::pitchWheel(1, 8192), 512);
+        if (releasePedal) midi.addEvent(Message::controllerEvent(1, 64, 0), 512);
+        if (changeArticulation) midi.addEvent(Message::noteOn(1, 26, .8f), 512);
+        midi.addEvent(Message::noteOn(1, 41, .8f), 2048);
+        processor->processBlock(audio, midi);
+        return audio;
+    };
+
+    const auto reset = render(true, false, false, false);
+    const auto reference = render(false, true, true, false);
+    const auto bent = render(false, false, true, false);
+    const auto sustained = render(false, true, false, false);
+    const auto unmuted = render(false, true, true, true);
+    const auto matches = [&](const auto& audio, int start, int end)
+    {
+        const auto* samples = reset.getReadPointer(0);
+        return std::equal(samples + start, samples + end, audio.getReadPointer(0) + start);
+    };
+
+    return matches(reference, 0, 4096) && !matches(bent, 2048, 4096)
+        && !matches(sustained, 512, 2048) && !matches(unmuted, 2048, 4096);
 }
 
 static bool checkMpeRouting()
@@ -559,6 +734,31 @@ int main(int argc, char** argv)
     processor->prepareToPlay(48000, 64);
     std::unique_ptr<juce::AudioProcessorEditor> editor(processor->createEditorAndMakeActive());
     if (processor->getName() != "SONFORM: Facet") return 1;
+    if (!checkSameSampleKeyswitch())
+    {
+        std::cerr << "Same-sample keyswitch ordering failed\n";
+        return 1;
+    }
+    if (!checkSameSampleRelease())
+    {
+        std::cerr << "Same-sample note or momentary keyswitch release failed\n";
+        return 1;
+    }
+    if (!checkZeroSampleKeyboardRelease())
+    {
+        std::cerr << "Zero-sample block discarded the keyboard release\n";
+        return 1;
+    }
+    if (!checkUiStrokePanic())
+    {
+        std::cerr << "All Sound Off or All Notes Off left a UI stroke queued\n";
+        return 1;
+    }
+    if (!checkResetAllControllers())
+    {
+        std::cerr << "Reset All Controllers MIDI routing failed\n";
+        return 1;
+    }
     if (!checkStrumAudio())
     {
         std::cerr << "Strum MIDI audio routing failed\n";
@@ -753,6 +953,24 @@ int main(int argc, char** argv)
         juce::MessageManager::getInstance()->stopDispatchLoop();
     });
     juce::MessageManager::getInstance()->runDispatchLoop();
+    // Overlapping hold keyswitches (e.g. MIDI 13 On -> On -> Off) must keep slide hold until final Off.
+    {
+        std::unique_ptr<juce::AudioProcessor> p(createPluginFilter());
+        p->prepareToPlay(48000, 512);
+        juce::AudioBuffer<float> audio(2, 512);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, holdSlideKey, .8f), 0);
+        midi.addEvent(juce::MidiMessage::noteOn(1, holdSlideKey, .8f), 16);
+        midi.addEvent(juce::MidiMessage::noteOff(1, holdSlideKey), 32);
+        midi.addEvent(juce::MidiMessage::noteOn(1, 41, .8f), 64);
+        midi.addEvent(juce::MidiMessage::noteOn(1, 43, .8f), 128);
+        p->processBlock(audio, midi);
+        if (audio.getMagnitude(0, 512) <= 0.f) return 1;
+        midi.clear();
+        midi.addEvent(juce::MidiMessage::noteOff(1, holdSlideKey), 0);
+        p->processBlock(audio, midi);
+    }
+
     if (result) std::cerr << "String selection or MIDI Guitar control failed\n";
     return result;
 }

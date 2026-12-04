@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <utility>
 
 struct FacetMode { double amplitude, decay, stretch; };
 struct FacetAttack { short phase, gainDelta; }; // radians and linear gain offset, scaled by 10000
@@ -70,10 +71,12 @@ private:
         float nextSlideMs = 0; // Zero requests a hammer/pull, positive requests a slide.
         bool dedicated = false;
         bool held = false;
+        uint8_t holdCount = 0;
         bool expressive = false, pedalHeld = false;
         Expression expression;
         double timbre = 0;
         Articulation articulation = Articulation::hostControl;
+        std::array<uint8_t, 25> pressedCount{};
         std::array<float, 25> pressed{}; // Per-fret velocities on a dedicated string channel.
         float velocity = 0.8f;
         double muteJitter = 1.0;
@@ -99,6 +102,7 @@ private:
     std::array<Voice, 6> voices{};
     std::array<double, lastInputChannel> bends{};
     std::array<int, lastInputChannel> wheelValues{};
+    std::array<bool, lastInputChannel> sustainPedal{};
     Expression zoneExpression;
     int bendRange = 2;
     std::array<int, 6> openMidi{41, 45, 48, 55, 60, 64};
@@ -152,7 +156,14 @@ private:
         float velocity = 0;
         bool upstroke = false;
     };
+    struct DeferredStrum
+    {
+        bool active = false, upstroke = false;
+        float velocity = 0;
+        int range = 0, remainingSamples = 0, settleSamples = -1;
+    } deferredStrum;
     std::array<std::array<float, 128>, 7> chord{};
+    std::array<std::array<uint8_t, 128>, 7> strumHeldKeys{};
     std::array<StrumNote, 6> stroke{};
     bool strumEnabled = false;
     Articulation strumArticulation = Articulation::hostControl;
@@ -174,15 +185,32 @@ private:
         return fret - effPos;
     }
 
-    void startStrum(bool upstroke, float velocity, int range)
+    static std::pair<int, int> strumBounds(int range) noexcept
     {
         // 0 spans all six strings. 1..4 select triples, 5..7 select quartets.
         const int low = range == 0 ? 0 : (range - 1) % 4;
-        const int high = range == 0 ? 5 : low + (range <= 4 ? 2 : 3);
+        return {low, range == 0 ? 5 : low + (range <= 4 ? 2 : 3)};
+    }
+
+    bool playableInStrum(int channel, int note, int range) const noexcept
+    {
+        const auto [low, high] = strumBounds(range);
+        if (channel == 1 && note < 36) return false;
+        const int first = channel == 1 ? low : std::max(low, channel - 2);
+        const int last = channel == 1 ? high : std::min(high, channel - 2);
+        for (int s = first; s <= last; ++s)
+            if (note >= openMidi[s] + capoFret && note <= openMidi[s] + 24)
+                return true;
+        return false;
+    }
+
+    bool startStrum(bool upstroke, float velocity, int range, bool allowDefer = true)
+    {
+        const auto [low, high] = strumBounds(range);
         struct Voicing
         {
             std::array<int, 6> notes{-1, -1, -1, -1, -1, -1};
-            int count = 0, cost = -1;
+            int inRangeCount = 0, count = 0, cost = -1;
         };
         Voicing fixed;
         fixed.cost = 0;
@@ -194,6 +222,7 @@ private:
                     fixed.notes[s] = note;
                     fixedMask |= 1u << s;
                     ++fixed.count;
+                    fixed.inRangeCount += s >= low && s <= high;
                     break;
                 }
 
@@ -220,11 +249,13 @@ private:
                     next.notes[s] = note;
                     next.cost = cost;
                     ++next.count;
+                    next.inRangeCount += s >= low && s <= high;
                 }
             }
         }
         const auto& best = *std::max_element(voicings.begin(), voicings.end(), [](const Voicing& a, const Voicing& b)
         {
+            if (a.inRangeCount != b.inRangeCount) return a.inRangeCount < b.inRangeCount;
             return a.count != b.count ? a.count < b.count : a.cost > b.cost;
         });
         stroke = {};
@@ -243,13 +274,33 @@ private:
             const float accent = 1.f - .055f * distance;
             stroke[s] = {note, channel, static_cast<int>(std::lround(distance * spacing)), drive * touch * accent, upstroke};
         }
+        if (best.inRangeCount > 0)
+        {
+            deferredStrum = {};
+            return true;
+        }
+        if (allowDefer)
+            deferredStrum = {true, upstroke, velocity, range,
+                             std::max(1, static_cast<int>(std::lround(rate * .012))), -1};
+        return false;
     }
 
     void releaseStrumNotes(int channel, int note)
     {
         if (channel < 1 || channel > 7) return;
-        if (note < 0) chord[channel - 1].fill(0);
-        else chord[channel - 1][note] = 0.f;
+        if (note < 0)
+        {
+            strumHeldKeys[channel - 1].fill(0);
+            chord[channel - 1].fill(0);
+        }
+        else
+        {
+            if (note >= 128) return;
+            auto& count = strumHeldKeys[channel - 1][note];
+            if (count > 0) --count;
+            if (count > 0 || sustainPedal[channel - 1]) return;
+            chord[channel - 1][note] = 0.f;
+        }
         for (auto& pending : stroke)
             if (pending.channel == channel && (note < 0 || pending.note == note))
                 pending = {};
@@ -378,6 +429,15 @@ private:
         v.transitionChannel = 0;
         if (!tapping && duration > 0 && note > minPlayable && v.note > minPlayable)
         {
+            double energy = 0;
+            for (const auto& mode : v.modes)
+                energy += std::norm(mode.wave);
+            const double ringing = std::sqrt(energy) * v.envelope * v.sustainGain;
+            if (ringing < 1.e-3 || v.remaining <= 0)
+            {
+                pluck(string, v.channel, note, velocity, selected);
+                return;
+            }
             const int fret = std::clamp(note - baseOpen, 0, 5);
             const double fundamental = 440 * std::exp2((note - 69) / 12.0);
             const double interval = note - (v.slideLength ? v.soundingNote : v.note);
@@ -421,6 +481,7 @@ private:
             v.slideFromNote = static_cast<int>(std::lround(v.fingerStart));
             v.slideAge = 0;
             v.slideLength = std::max(1, static_cast<int>(std::lround(rate * duration * .001)));
+            v.remaining = std::max(v.remaining, static_cast<int>(rate * 20));
             v.note = note;
             tune(v);
             return;
@@ -527,17 +588,24 @@ public:
         // Held MIDI keys keep their pitch when a tuning automation moves the frets.
         auto& voice = voices[s];
         const auto oldPressed = voice.pressed;
+        const auto oldPressedCount = voice.pressedCount;
         voice.pressed.fill(0);
+        voice.pressedCount.fill(0);
         for (int fret = 0; fret <= 24; ++fret)
         {
             const int newFret = oldOpen + fret - newOpen;
-            if (newFret >= capoFret && newFret <= 24) voice.pressed[newFret] = oldPressed[fret];
+            if (newFret >= capoFret && newFret <= 24)
+            {
+                voice.pressed[newFret] = oldPressed[fret];
+                voice.pressedCount[newFret] = oldPressedCount[fret];
+            }
         }
         if (voice.note < newOpen + capoFret || voice.note > newOpen + 24)
         {
             voice.held = false;
             voice.pedalHeld = false;
             voice.pressed.fill(0);
+            voice.pressedCount.fill(0);
         }
     }
     void setCapo(int fret) noexcept
@@ -548,12 +616,17 @@ public:
         for (int s = 0; s < 6; ++s)
         {
             auto& voice = voices[s];
-            for (int f = 0; f < capoFret; ++f) voice.pressed[static_cast<size_t>(f)] = 0.f;
+            for (int f = 0; f < capoFret; ++f)
+            {
+                voice.pressed[f] = 0.f;
+                voice.pressedCount[f] = 0;
+            }
             if (voice.note >= 0 && voice.note < openMidi[static_cast<size_t>(s)] + capoFret)
             {
                 voice.held = false;
                 voice.pedalHeld = false;
                 voice.pressed.fill(0);
+                voice.pressedCount.fill(0);
             }
         }
     }
@@ -634,6 +707,9 @@ public:
         }
         chord = {};
         stroke = {};
+        deferredStrum = {};
+        sustainPedal = {};
+        strumHeldKeys = {};
         strumArticulation = Articulation::hostControl;
         bends.fill(1);
         wheelValues.fill(8192);
@@ -737,8 +813,11 @@ public:
         }
         if (best < 0) return -1;
         auto& v = voices[best];
+        const bool sameNoteOverlap = v.expressive && v.held && !v.pedalHeld && v.channel == channel && v.note == note;
+        v.holdCount = sameNoteOverlap ? static_cast<uint8_t>(std::min<int>(v.holdCount + 1, 255)) : 1;
         v.dedicated = false;
         v.pressed.fill(0);
+        v.pressedCount.fill(0);
         pluck(best, channel, note, velocity, selected, &expression);
         return best;
     }
@@ -749,6 +828,12 @@ public:
             if (v.expressive && v.note >= 0 && v.held && !v.pedalHeld
                 && (channel == 0 || v.channel == channel) && (note < 0 || v.note == note))
             {
+                if (note >= 0 && v.holdCount > 1)
+                {
+                    --v.holdCount;
+                    continue;
+                }
+                v.holdCount = 0;
                 v.pedalHeld = sustain;
                 v.held = sustain;
             }
@@ -787,30 +872,96 @@ public:
             if (v.expressive && (channel == 0 || v.channel == channel))
             {
                 v.pedalHeld = v.held = false;
+                v.holdCount = 0;
                 v.note = -1;
             }
     }
+    void setSustainPedal(int channel, bool down)
+    {
+        if (channel < 1 || channel > lastInputChannel) return;
+        sustainPedal[channel - 1] = down;
+        if (down) return;
+
+        for (auto& v : voices)
+            if (!v.expressive && v.channel == channel && v.pedalHeld)
+            {
+                v.pedalHeld = false;
+                v.held = false;
+                v.holdCount = 0;
+                v.pressed.fill(0);
+                v.pressedCount.fill(0);
+            }
+
+        if (!strumEnabled || channel > 7) return;
+        const auto& heldKeys = strumHeldKeys[channel - 1];
+        for (int note = 0; note < 128; ++note)
+            if (!heldKeys[note] && chord[channel - 1][note] > 0.f)
+                releaseStrumNotes(channel, note);
+
+        for (auto& v : voices)
+            if (v.channel == channel && v.held && v.note >= 0 && v.note < 128 && !heldKeys[v.note])
+            {
+                v.held = false;
+                v.pedalHeld = false;
+                v.holdCount = 0;
+            }
+    }
+
     void off(int channel, int note, float releaseVelocity = 0, bool interpretKeyswitch = true)
     {
-        if (note < 0) releaseLegatoHolds(channel);
+        const bool validChannel = channel >= 1 && channel <= lastInputChannel;
+        if (note < 0)
+        {
+            if (validChannel) sustainPedal[channel - 1] = false;
+            deferredStrum = {};
+            releaseLegatoHolds(channel);
+        }
         if (interpretKeyswitch && isHoldLegatoKey(note))
         {
             releaseLegatoHolds(channel, note);
             return;
         }
-        if (strumEnabled) releaseStrumNotes(channel, note);
+        if (strumEnabled)
+        {
+            releaseStrumNotes(channel, note);
+            if (channel >= 1 && channel <= 7 && note >= 0 && note < 128
+                && chord[channel - 1][note] > 0.f)
+                return;
+        }
         for (int s = 0; s < 6; ++s)
         {
             auto& v = voices[s];
             if (note < 0 && v.transitionChannel == channel) v.transitionChannel = 0;
             if (v.channel != channel) continue;
+            if (note < 0) v.pedalHeld = false;
             const int baseOpen = openMidi[static_cast<size_t>(s)];
-            const bool currentFret = note == v.note && note >= baseOpen + capoFret && note <= baseOpen + 24;
+            const bool playableFret = note >= baseOpen + capoFret && note <= baseOpen + 24;
+            if (v.dedicated && playableFret && v.pressedCount[note - baseOpen] > 0)
+            {
+                auto& count = v.pressedCount[note - baseOpen];
+                if (--count > 0)
+                {
+                    if (note == v.note) v.holdCount = count;
+                    continue;
+                }
+            }
+            if (note >= 0 && note == v.note && v.held && v.holdCount > 1)
+            {
+                --v.holdCount;
+                continue;
+            }
+            if (note < 0 || note == v.note) v.holdCount = 0;
+            const bool currentFret = note == v.note && playableFret;
             // With no release velocity, model a light lift of the departing finger.
             const float lift = releaseVelocity > 0 ? releaseVelocity
                              : currentFret ? .45f * v.pressed[note - baseOpen] : 0;
-            if (note < 0) v.pressed.fill(0);
-            else if (note >= baseOpen + capoFret && note <= baseOpen + 24) v.pressed[note - baseOpen] = 0;
+            if (note < 0)
+            {
+                v.pressed.fill(0);
+                v.pressedCount.fill(0);
+            }
+            else if (playableFret)
+                v.pressed[note - baseOpen] = 0.f;
             if (note >= 0 && note != v.note) continue;
             bool returnedToHeldFret = false;
             if (note >= 0 && v.dedicated && v.held && (effectiveLegato() != LegatoMode::off || v.transitionChannel == channel))
@@ -819,24 +970,35 @@ public:
                     if (v.pressed[fret] > 0)
                     {
                         changeFret(v, s, baseOpen + fret, baseOpen + fret < note ? lift : v.pressed[fret]);
+                        v.holdCount = std::max<uint8_t>(1, v.pressedCount[fret]);
                         returnedToHeldFret = true;
                         break;
                     }
+            }
+            if (!returnedToHeldFret && note >= 0 && !strumEnabled && validChannel
+                && sustainPedal[channel - 1] && !v.expressive && v.held)
+            {
+                v.pedalHeld = true;
+                continue;
             }
             v.held = returnedToHeldFret;
         }
     }
     void silence(int channel)
     {
+        deferredStrum = {};
         releaseLegatoHolds(channel);
-        if (strumEnabled) releaseStrumNotes(channel, -1);
+        if (channel >= 1 && channel <= lastInputChannel) sustainPedal[channel - 1] = false;
+        releaseStrumNotes(channel, -1);
         for (auto& v : voices) if (v.transitionChannel == channel) v.transitionChannel = 0;
         for (auto& v : voices) if (v.channel == channel)
         {
             v.note = -1;
             v.held = false;
+            v.holdCount = 0;
             v.pedalHeld = false;
             v.pressed.fill(0);
+            v.pressedCount.fill(0);
         }
     }
     void selectString(int stringIndex) noexcept { lockedString = stringIndex; }
@@ -848,6 +1010,8 @@ public:
         strumRange = std::clamp(range, 0, 7);
         if (enabled == strumEnabled) return;
         for (int channel = 1; channel <= 16; ++channel) off(channel, -1);
+        sustainPedal = {};
+        strumHeldKeys = {};
         chord = {};
         stroke = {};
         if (enabled)
@@ -873,8 +1037,15 @@ public:
         if (interpretKeyswitch && strumEnabled && isSingleNoteKeyswitch(note)) return -1;
         if (strumEnabled && !midiGuitar && (!interpretKeyswitch || note >= 36))
         {
-            if (channel >= 1 && channel <= 7)
+            if (channel >= 1 && channel <= 7 && note >= 0 && note < 128)
+            {
+                auto& count = strumHeldKeys[channel - 1][note];
+                if (count < 255) ++count;
                 chord[channel - 1][note] = velocity;
+                if (deferredStrum.active && deferredStrum.settleSamples < 0
+                    && playableInStrum(channel, note, deferredStrum.range))
+                    deferredStrum.settleSamples = std::max(1, static_cast<int>(std::lround(rate * .002)));
+            }
             return -1;
         }
         if (midiGuitar && channel > 6 && (!interpretKeyswitch || (note > 35 && legatoForKey(note) < 0))) return -1;
@@ -933,7 +1104,7 @@ public:
         if (autoMelody && activeLegato != LegatoMode::off && previous.string >= 0 && previous.sample != sampleClock)
         {
             const auto& voice = voices[previous.string];
-            if (voice.channel == channel && voice.held && std::abs(note - voice.note) <= (slidePhrase ? 12 : 4))
+            if (voice.channel == channel && voice.held && !voice.pedalHeld && std::abs(note - voice.note) <= (slidePhrase ? 12 : 4))
                 preferred = previous.string;
         }
         int best = -1, cost = 10000;
@@ -953,15 +1124,27 @@ public:
         if (best < 0) return -1;
         auto& v = voices[best];
         const int baseOpen = openMidi[static_cast<size_t>(best)];
+        const bool sameNoteOverlap = v.held && !v.pedalHeld && v.channel == channel && v.note == note;
         const bool dedicated = target >= 0 || autoMelody;
-        const bool continuing = (target >= 0 || best == preferred) && v.channel == channel && v.held && v.note >= 0;
+        const bool continuing = (target >= 0 || best == preferred) && v.channel == channel
+                             && v.held && !v.pedalHeld && v.note >= 0;
         previous = {best, sampleClock};
         v.dedicated = dedicated;
-        if (!continuing) v.pressed.fill(0);
-        if (dedicated) v.pressed[note - baseOpen] = velocity;
+        if (!continuing && !sameNoteOverlap)
+        {
+            v.pressed.fill(0);
+            v.pressedCount.fill(0);
+        }
+        if (dedicated)
+        {
+            v.pressed[note - baseOpen] = velocity;
+            auto& count = v.pressedCount[note - baseOpen];
+            if (count < 255) ++count;
+            v.holdCount = count;
+        }
+        else
+            v.holdCount = sameNoteOverlap ? static_cast<uint8_t>(std::min<int>(v.holdCount + 1, 255)) : 1;
         const bool canConnect = activeLegato != LegatoMode::off || v.transitionChannel == channel;
-        if (continuing && selected == Articulation::tapping && canConnect && note < v.note)
-            return best; // The lower finger prepares the return note beneath the tapped fret.
         if (continuing && v.note != note && canConnect)
         {
             changeFret(v, best, note, velocity);
@@ -1169,6 +1352,23 @@ public:
     {
         pickupMix = pickup;
         ++sampleClock;
+        if (strumEnabled && deferredStrum.active)
+        {
+            --deferredStrum.remainingSamples;
+            if (deferredStrum.settleSamples >= 0)
+            {
+                if (--deferredStrum.settleSamples <= 0
+                    && !startStrum(deferredStrum.upstroke, deferredStrum.velocity, deferredStrum.range, false))
+                {
+                    if (deferredStrum.remainingSamples > 0)
+                        deferredStrum.settleSamples = -1;
+                    else
+                        deferredStrum = {};
+                }
+            }
+            else if (deferredStrum.remainingSamples <= 0)
+                deferredStrum = {};
+        }
         if (strumEnabled)
             for (int s = 0; s < 6; ++s)
             {
@@ -1178,7 +1378,9 @@ public:
                 {
                     auto& voice = voices[s];
                     voice.dedicated = false;
+                    voice.holdCount = 1;
                     voice.pressed.fill(0);
+                    voice.pressedCount.fill(0);
                     pluck(s, pending.channel, pending.note, pending.velocity, effectiveArticulation(),
                           nullptr, pending.upstroke ? 1 : 0);
                 }

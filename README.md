@@ -1,4 +1,4 @@
-﻿# SONFORM Facet
+# SONFORM Facet
 
 **中文** · [English](#english)
 
@@ -7,7 +7,7 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 默认调弦从六弦到一弦为 **F1–A1–C2–G2–C3–E3（FACGCE）**，每根弦支持空弦至 24 品。
 音名采用 Kontakt 的八度标法（中央 C 为 C3，MIDI 60）。
 
-[下载 0.4.2 Windows x64 安装包](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.2/SONFORM-Facet-0.4.2-Windows-x64-Setup.exe) · [发布页与便携 ZIP](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.2) · [版本说明](RELEASE.md) · [源码许可](LICENSE.md)
+[下载 0.4.4 Windows x64 安装包](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.4/SONFORM-Facet-0.4.4-Windows-x64-Setup.exe) · [发布页与便携 ZIP](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.4) · [版本说明](RELEASE.md) · [源码许可](LICENSE.md)
 
 ## 安装与上手
 
@@ -92,7 +92,7 @@ SONFORM Facet is a physically modeled six-string electric guitar instrument by *
 Default tuning is **F1–A1–C2–G2–C3–E3 (FACGCE)** from low to high, with open through 24 frets per string.
 Note names follow the Kontakt octave convention (middle C is C3, MIDI 60).
 
-[Download 0.4.2 Windows x64 Installer](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.2/SONFORM-Facet-0.4.2-Windows-x64-Setup.exe) · [Release & Portable ZIP](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.2) · [Release Notes](RELEASE.md#english)
+[Download 0.4.4 Windows x64 Installer](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.4/SONFORM-Facet-0.4.4-Windows-x64-Setup.exe) · [Release & Portable ZIP](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.4) · [Release Notes](RELEASE.md#english)
 
 ### Install and play
 
