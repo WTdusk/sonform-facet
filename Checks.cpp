@@ -1,5 +1,6 @@
 #include "FacetEngine.h"
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -480,6 +481,104 @@ static void checkFacetPalmMute()
     const auto highBuf = renderWindow(highMute, 4800);
     const double highBodyRatio = rmsRange(highBuf, 1200, 3000) / (rmsRange(highBuf, 0, 1200) + 1.e-12);
     require(highBodyRatio > 0.18, "High-register palm mute must retain pitched body");
+
+    auto mutedNote = [&](int string, int fret, float velocity)
+    {
+        auto engine = std::make_unique<FacetEngine>();
+        auto& g = *engine;
+        g.prepare(48000);
+        g.inputNote(1, 27, .8f, false);
+        g.inputNote(string + 2, g.stringOpenMidi(string) + fret, velocity, false);
+        return renderWindow(g, 14400);
+    };
+    auto relativeTail = [&](const std::vector<float>& audio)
+    {
+        return rmsRange(audio, 4800, 9600) / rmsRange(audio, 720, 2880);
+    };
+    const auto bass = mutedNote(0, 0, .70f);
+    const auto fretted = mutedNote(0, 14, .70f);
+    const auto treble = mutedNote(5, 0, .70f);
+    require(relativeTail(bass) > 3. * relativeTail(fretted)
+         && relativeTail(bass) > 3. * relativeTail(treble), "Palm contact scales with length and string inertia");
+
+    // Hann-windowed quadrature measures a partial independently of pluck phase.
+    auto partial = [](const std::vector<float>& audio, int start, int end, double hz)
+    {
+        std::complex<double> sum{};
+        for (int i = start; i < end; ++i)
+        {
+            const double window = .5 - .5 * std::cos(6.28318530718 * (i - start) / (end - start));
+            sum += double(audio[i]) * window * std::polar(1., 6.28318530718 * hz * i / 48000.);
+        }
+        return std::abs(sum) / (end - start);
+    };
+    const double bassHz = 440. * std::exp2((41. - 69.) / 12.);
+    auto fourthToFirst = [&](int start, int end)
+    {
+        return partial(bass, start, end, 4. * bassHz) / partial(bass, start, end, bassHz);
+    };
+    require(fourthToFirst(4800, 9600) < .5 * fourthToFirst(720, 2880), "Palm absorbs upper partials first");
+
+    const auto soft = mutedNote(2, 5, .48f), hard = mutedNote(2, 5, .94f);
+    const double attackShift = diffRatio(hard, 0, 720) / diffRatio(soft, 0, 720);
+    const double bodyShift = diffRatio(hard, 960, 2880) / diffRatio(soft, 960, 2880);
+    require(attackShift > 1.2 && std::abs(std::log(bodyShift)) < .5 * std::log(attackShift),
+            "Velocity should brighten the pick more than the ringing body");
+
+    for (int string = 0; string < 6; ++string)
+    {
+        const auto ghost = mutedNote(string, 5, .20f), accent = mutedNote(string, 5, .95f);
+        require(rmsRange(accent, 0, 4800) > 3.98 * rmsRange(ghost, 0, 4800),
+                "Palm-muted ghost notes must sit at least 12 dB below accents");
+    }
+
+    const auto plain = mutedNote(3, 3, .80f);
+    const double plainHz = 440. * std::exp2((58. - 69.) / 12.);
+    auto pitchCents = [&](int start, int end)
+    {
+        double best = 0.;
+        int cents = 0;
+        for (int c = -35; c <= 65; ++c)
+        {
+            const double magnitude = partial(plain, start, end, plainHz * std::exp2(c / 1200.));
+            if (magnitude > best) { best = magnitude; cents = c; }
+        }
+        return cents;
+    };
+    const int drop = pitchCents(240, 1440) - pitchCents(2880, 6240);
+    require(drop > 5 && drop < 50, "The picked plain string relaxes toward its nominal pitch");
+
+    // A zero knob after automation restores the latch's default contact depth.
+    auto latch = std::make_unique<FacetEngine>();
+    latch->prepare(48000);
+    auto host = std::make_unique<FacetEngine>(*latch);
+    latch->inputNote(1, 27, .8f, false);
+    latch->setMute(.3f);
+    latch->setMute(0.f);
+    host->setMute(.68f);
+    latch->inputNote(2, 46, .8f, false);
+    host->inputNote(2, 46, .8f, false);
+    for (int i = 0; i < 4800; ++i)
+        require(std::abs(latch->tick() - host->tick()) < 1.e-6f, "Zero knob restores the default palm mute");
+
+    for (double rate : {44100., 48000., 96000.})
+        for (bool latched : {false, true})
+        {
+            auto engine = std::make_unique<FacetEngine>();
+            auto& automated = *engine;
+            automated.prepare(rate);
+            if (latched) automated.inputNote(1, 27, .8f, false);
+            automated.inputNote(2, 46, .8f, false);
+            for (float depth : {.3f, .68f, 1.f, .3f, 0.f})
+            {
+                for (int i = 0; i < int(.012 * rate); ++i) automated.tick();
+                auto reference = std::make_unique<FacetEngine>(automated);
+                automated.setMute(depth);
+                const float first = automated.tick();
+                require(std::isfinite(first) && std::abs(first - reference->tick()) < 1.e-6f,
+                        "Moving the palm on a ringing voice preserves instantaneous displacement");
+            }
+        }
 }
 
 static void checkOverlappingNotesAndDecayedSlide()
