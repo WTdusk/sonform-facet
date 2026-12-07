@@ -4,6 +4,10 @@
 #include <stdexcept>
 #include <vector>
 
+#if defined(FACET_CHECK_PROCESSOR_STATE)
+#include <juce_audio_utils/juce_audio_utils.h>
+#endif
+
 static void require(bool condition, const char* message)
 {
     if (!condition) throw std::runtime_error(message);
@@ -743,10 +747,107 @@ static void checkSustainPedal()
     require(!guitar.stringView(0).held, "Melody First final Note-Off releases same-sample overlap");
 }
 
+static void checkGuitarSustainModels()
+{
+    constexpr int sampleRate = 48000;
+    const auto render = [sampleRate](bool legacy, int articulation)
+    {
+        FacetEngine guitar;
+        guitar.prepare(sampleRate);
+        guitar.setLegacySustain(legacy);
+        guitar.inputNote(1, articulation, .8f, false);
+        guitar.inputNote(1, 64, .8f, false);
+        std::vector<float> audio(12000);
+        for (auto& sample : audio) sample = guitar.tick();
+        return audio;
+    };
+    const auto meanSquare = [](const auto& audio, int start, int length)
+    {
+        double energy = 0.;
+        for (int i = start; i < start + length; ++i)
+            energy += static_cast<double>(audio[i]) * audio[i];
+        return energy / length;
+    };
+    const auto partialEnergy = [sampleRate](const auto& audio, int harmonic)
+    {
+        constexpr int start = 960, length = 4096;
+        const double phaseStep = 2. * 3.141592653589793 * 440. * std::exp2((64. - 69.) / 12.) * harmonic / sampleRate;
+        double real = 0., imag = 0.;
+        for (int i = 0; i < length; ++i)
+        {
+            const double window = .5 - .5 * std::cos(2. * 3.141592653589793 * i / (length - 1));
+            const double value = audio[start + i] * window;
+            real += value * std::cos(phaseStep * i);
+            imag += value * std::sin(phaseStep * i);
+        }
+        return real * real + imag * imag;
+    };
+
+    const auto modern = render(false, 26);
+    const auto legacy = render(true, 26);
+    const double modernFundamental = partialEnergy(modern, 1);
+    const double legacyFundamental = partialEnergy(legacy, 1);
+    require(modernFundamental > 0. && legacyFundamental > 0., "Both Sustain models must render a fundamental");
+    const double modernSpectrum = partialEnergy(modern, 5) / modernFundamental;
+    const double legacySpectrum = partialEnergy(legacy, 5) / legacyFundamental;
+    require(std::abs(modernSpectrum - legacySpectrum) > .05 * std::max(modernSpectrum, legacySpectrum),
+            "Sustain models must have distinct relative harmonic levels");
+    const double modernDecay = meanSquare(modern, 9600, 2400) / meanSquare(modern, 960, 2400);
+    const double legacyDecay = meanSquare(legacy, 9600, 2400) / meanSquare(legacy, 960, 2400);
+    require(std::abs(modernDecay - legacyDecay) > .025 * std::max(modernDecay, legacyDecay),
+            "Sustain models must have distinct decay envelopes");
+
+    const auto palm = render(false, 27);
+    require(meanSquare(palm, 0, 2400) > 0. && palm == render(true, 27),
+            "Full Palm Mute must be sample-identical on both guitars");
+    require(render(false, 28) == render(true, 28), "Tapping must be sample-identical on both guitars");
+}
+
+#if defined(FACET_CHECK_PROCESSOR_STATE)
+static void checkGuitarModelState()
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto findModel = [](juce::AudioProcessor& processor) -> juce::AudioParameterChoice&
+    {
+        for (auto* parameter : processor.getParameters())
+            if (auto* choice = dynamic_cast<juce::AudioParameterChoice*>(parameter);
+                choice && choice->paramID == "guitarModel")
+                return *choice;
+        throw std::runtime_error("Missing guitarModel choice parameter");
+    };
+
+    std::unique_ptr<juce::AudioProcessor> source(createPluginFilter()), restored(createPluginFilter());
+    auto& sourceModel = findModel(*source);
+    auto& restoredModel = findModel(*restored);
+    require(sourceModel.choices.size() == 2 && sourceModel.getIndex() == 0 && sourceModel.isAutomatable(),
+            "Guitar model must be an automatable two-choice parameter defaulting to Guitar 1");
+    sourceModel.setValueNotifyingHost(1.f);
+    require(sourceModel.getIndex() == 1, "Host parameter change must select Guitar 2");
+    juce::MemoryBlock data;
+    source->getStateInformation(data);
+    restored->setStateInformation(data.getData(), static_cast<int>(data.getSize()));
+    require(restoredModel.getIndex() == 1, "Saved state must restore Guitar 2");
+
+    auto xml = juce::AudioProcessor::getXmlFromBinary(data.getData(), static_cast<int>(data.getSize()));
+    require(xml != nullptr, "Guitar model state must contain valid XML");
+    auto oldState = juce::ValueTree::fromXml(*xml);
+    auto model = oldState.getChildWithProperty("id", "guitarModel");
+    require(model.isValid(), "Saved state must include the guitarModel parameter");
+    oldState.removeChild(model, nullptr);
+    juce::AudioProcessor::copyXmlToBinary(*oldState.createXml(), data);
+    restored->setStateInformation(data.getData(), static_cast<int>(data.getSize()));
+    require(restoredModel.getIndex() == 0, "Older state must reset a previously selected Guitar 2 to Guitar 1");
+}
+#endif
+
 int main()
 {
     try
     {
+        checkGuitarSustainModels();
+#if defined(FACET_CHECK_PROCESSOR_STATE)
+        checkGuitarModelState();
+#endif
         checkFacetRouting();
         checkFacetStrum();
         checkDeferredStrum();

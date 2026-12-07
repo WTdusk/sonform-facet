@@ -719,6 +719,14 @@ static void benchmark(double rate, int block, bool strum)
     p->releaseResources();
 }
 
+static juce::Component* findByID(juce::Component& root, const juce::String& id)
+{
+    if (root.getComponentID() == id) return &root;
+    for (auto* child : root.getChildren())
+        if (auto* hit = findByID(*child, id)) return hit;
+    return nullptr;
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -767,6 +775,9 @@ int main(int argc, char** argv)
     if (argc == 3 && juce::String(argv[1]).startsWith("--preview"))
     {
         auto& ui = static_cast<guitar_ui::FacetEditor&>(*editor);
+        if (juce::String(argv[1]) == "--preview-guitar2")
+            if (auto* swatch = dynamic_cast<juce::TextButton*>(findByID(*editor, "guitarModel")))
+                swatch->onClick();
         if (juce::String(argv[1]) == "--preview-right")
             if (auto* orientation = findControl<juce::ComboBox>(*editor, juce::String::fromUTF8("琴头朝左")))
                 orientation->setSelectedId(2, juce::sendNotificationSync);
@@ -969,6 +980,42 @@ int main(int argc, char** argv)
         midi.clear();
         midi.addEvent(juce::MidiMessage::noteOff(1, holdSlideKey), 0);
         p->processBlock(audio, midi);
+    }
+
+    // Verify Guitar 1 / Guitar 2 selector square sits right after markerMode and toggles cleanly.
+    {
+        auto* markerBtn = dynamic_cast<juce::TextButton*>(findByID(*editor, "markerMode"));
+        auto* guitarBtn = dynamic_cast<juce::TextButton*>(findByID(*editor, "guitarModel"));
+        if (!markerBtn || !guitarBtn)
+        {
+            std::cerr << "Missing markerMode or guitarModel control\n";
+            return 1;
+        }
+        const auto mBounds = markerBtn->getBounds();
+        const auto gBounds = guitarBtn->getBounds();
+        if (gBounds.getX() <= mBounds.getRight() || gBounds.getY() != mBounds.getY()
+            || gBounds.getWidth() != gBounds.getHeight() || gBounds.intersects(mBounds))
+        {
+            std::cerr << "guitarModel option square placement invalid\n";
+            return 1;
+        }
+        if (guitarBtn->getToggleState())
+        {
+            std::cerr << "guitarModel should default to Guitar 1 (off)\n";
+            return 1;
+        }
+        guitarBtn->onClick();
+        if (!guitarBtn->getToggleState())
+        {
+            std::cerr << "guitarModel failed to toggle to Guitar 2\n";
+            return 1;
+        }
+        guitarBtn->onClick();
+        if (guitarBtn->getToggleState())
+        {
+            std::cerr << "guitarModel failed to toggle back to Guitar 1\n";
+            return 1;
+        }
     }
 
     if (result) std::cerr << "String selection or MIDI Guitar control failed\n";

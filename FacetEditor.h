@@ -37,6 +37,14 @@ struct Palette
     static constexpr uint32_t bodyLight      = 0xffdfd8d1;
     static constexpr uint32_t bodyMid        = 0xffcfc6be;
     static constexpr uint32_t bodyShade      = 0xffb9afa6;
+    static constexpr uint32_t cyanBodyLight  = 0xff7ac2c6;
+    static constexpr uint32_t cyanBodyMid    = 0xff6fb9be;
+    static constexpr uint32_t cyanBodyShade  = 0xff65afb4;
+    static constexpr uint32_t cyanBodyEdge   = 0xff4d9298;
+    static constexpr uint32_t whitePgLight   = 0xfffdfcf9;
+    static constexpr uint32_t whitePgMid     = 0xfff3f1ea;
+    static constexpr uint32_t whitePgShade   = 0xffe4e1d7;
+    static constexpr uint32_t whitePgPly     = 0xff3b4750;
     static constexpr uint32_t mapleLight     = 0xffe8dac2;
     static constexpr uint32_t mapleMid       = 0xffd8c4a4;
     static constexpr uint32_t mapleEdge      = 0xffbda785;
@@ -299,6 +307,48 @@ public:
             gear.setUsingNonZeroWinding(false);
             if (toggled || isOver || isDown || button.hasKeyboardFocus(false)) g.setColour(accent);
             g.fillPath(gear);
+            return;
+        }
+
+        if (button.getProperties().contains("guitarSwatch"))
+        {
+            const auto chip = button.getLocalBounds().toFloat().reduced(4.5f);
+            juce::Path chipPath;
+            chipPath.addRoundedRectangle(chip, 4.f);
+            {
+                juce::Graphics::ScopedSaveState clip(g);
+                g.reduceClipRegion(chipPath);
+
+                // Upper-left triangle: guitar body lacquer finish
+                juce::ColourGradient bodySw(
+                    juce::Colour(toggled ? Palette::cyanBodyLight : Palette::bodyLight), chip.getTopLeft(),
+                    juce::Colour(toggled ? Palette::cyanBodyMid : Palette::bodyMid), chip.getBottomRight(), false);
+                g.setGradientFill(bodySw);
+                g.fillRect(chip);
+
+                // Lower-right triangle: pickguard material (white vs tortoiseshell)
+                juce::Path pgTri;
+                pgTri.startNewSubPath(chip.getRight(), chip.getY());
+                pgTri.lineTo(chip.getRight(), chip.getBottom());
+                pgTri.lineTo(chip.getX(), chip.getBottom());
+                pgTri.closeSubPath();
+                g.setColour(juce::Colour(toggled ? Palette::whitePgLight : 0xff7b200c));
+                g.fillPath(pgTri);
+
+                // Subtle diagonal ply divider
+                g.setColour(juce::Colour(toggled ? Palette::whitePgPly : 0xfff1ebe0).withAlpha(0.70f));
+                g.drawLine(chip.getX(), chip.getBottom(), chip.getRight(), chip.getY(), 0.9f);
+                if (!toggled)
+                {
+                    juce::ColourGradient gloss(juce::Colours::white.withAlpha(0.24f), chip.getTopLeft(),
+                                               juce::Colours::transparentWhite, chip.getCentre(), false);
+                    g.setGradientFill(gloss);
+                    g.fillRect(chip);
+                }
+            }
+            g.setColour(juce::Colour(toggled ? Palette::cyanBodyEdge : Palette::borderStrong)
+                            .withAlpha(isOver || isDown ? 0.95f : 0.72f));
+            g.drawRoundedRectangle(chip, 4.f, 1.0f);
             return;
         }
 
@@ -636,6 +686,17 @@ public:
 
     bool isHeadstockLeft() const noexcept { return headstockLeft; }
 
+    // Guitar 1 (false, default): Natural finish, New Sustain.
+    // Guitar 2 (true): Cyan lacquer & white pickguard Telecaster, Legacy Sustain.
+    void setLegacyGuitarFinish(bool legacy)
+    {
+        if (legacyGuitarFinish == legacy) return;
+        legacyGuitarFinish = legacy;
+        repaint();
+    }
+
+    bool isLegacyGuitarFinish() const noexcept { return legacyGuitarFinish; }
+
     void resized() override
     {
         if (!getLocalBounds().isEmpty())
@@ -658,7 +719,7 @@ public:
         g.fillRoundedRectangle(full.reduced(1.5f), 9.f);
 
         drawGuitarBody(g);
-        drawTortoiseshellPickguard(g);
+        drawPickguard(g);
         drawHeadstock(g);
         drawFretboardWood(g);
         drawInlaysAndFrets(g);
@@ -845,6 +906,7 @@ private:
     double animPhase = 0.0;
     bool showNoteNames = true;
     bool headstockLeft = true;
+    bool legacyGuitarFinish = false;
 
     HoverControl hoverControl = HoverControl::none;
     HoverControl activeDrag = HoverControl::none;
@@ -1198,34 +1260,58 @@ private:
         g.setColour(juce::Colours::black.withAlpha(0.05f));
         g.fillPath(bodyPath, juce::AffineTransform::translation(4.f, 13.f));
 
-        juce::ColourGradient bodyGrad(juce::Colour(Palette::bodyLight), gx(0.06f), gy(0.08f),
-                                      juce::Colour(Palette::bodyMid), gx(0.32f), gy(0.92f), false);
-        bodyGrad.addColour(0.55, juce::Colour(0xffd7cfc7));
-        g.setGradientFill(bodyGrad);
-        g.fillPath(bodyPath);
-
+        if (legacyGuitarFinish)
         {
-            juce::Graphics::ScopedSaveState clip(g);
-            g.reduceClipRegion(bodyPath);
-            g.setColour(juce::Colour(0xff9e9389).withAlpha(0.16f));
-            for (int i = 0; i < 24; ++i)
-            {
-                const float y = gy(0.03f + static_cast<float>(i) * 0.040f);
-                juce::Path grain;
-                grain.startNewSubPath(gx(0.0f), y);
-                grain.cubicTo(gx(0.14f), y + std::sin(i * 0.65f) * 3.5f,
-                              gx(0.28f), y - std::cos(i * 0.5f) * 4.f,
-                              gx(0.42f), y + 1.5f);
-                g.strokePath(grain, juce::PathStrokeType(1.0f));
-            }
-            g.setColour(juce::Colours::white.withAlpha(0.40f));
-            g.strokePath(bodyPath, juce::PathStrokeType(3.5f), juce::AffineTransform::translation(0.f, 2.5f));
-            g.setColour(juce::Colour(Palette::bodyShade).withAlpha(0.35f));
-            g.strokePath(bodyPath, juce::PathStrokeType(4.5f), juce::AffineTransform::translation(0.f, -2.5f));
-        }
+            // Plain solid-color cyan paint finish (flat, non-metallic)
+            juce::ColourGradient bodyGrad(juce::Colour(Palette::cyanBodyLight), gx(0.06f), gy(0.08f),
+                                          juce::Colour(Palette::cyanBodyShade), gx(0.32f), gy(0.92f), false);
+            bodyGrad.addColour(0.55, juce::Colour(Palette::cyanBodyMid));
+            g.setGradientFill(bodyGrad);
+            g.fillPath(bodyPath);
 
-        g.setColour(juce::Colour(Palette::bodyShade));
-        g.strokePath(bodyPath, juce::PathStrokeType(1.2f));
+            {
+                juce::Graphics::ScopedSaveState clip(g);
+                g.reduceClipRegion(bodyPath);
+                g.setColour(juce::Colours::white.withAlpha(0.16f));
+                g.strokePath(bodyPath, juce::PathStrokeType(2.4f), juce::AffineTransform::translation(0.f, 2.0f));
+                g.setColour(juce::Colour(Palette::cyanBodyEdge).withAlpha(0.22f));
+                g.strokePath(bodyPath, juce::PathStrokeType(3.5f), juce::AffineTransform::translation(0.f, -2.2f));
+            }
+
+            g.setColour(juce::Colour(Palette::cyanBodyEdge).withAlpha(0.85f));
+            g.strokePath(bodyPath, juce::PathStrokeType(1.2f));
+        }
+        else
+        {
+            juce::ColourGradient bodyGrad(juce::Colour(Palette::bodyLight), gx(0.06f), gy(0.08f),
+                                          juce::Colour(Palette::bodyMid), gx(0.32f), gy(0.92f), false);
+            bodyGrad.addColour(0.55, juce::Colour(0xffd7cfc7));
+            g.setGradientFill(bodyGrad);
+            g.fillPath(bodyPath);
+
+            {
+                juce::Graphics::ScopedSaveState clip(g);
+                g.reduceClipRegion(bodyPath);
+                g.setColour(juce::Colour(0xff9e9389).withAlpha(0.16f));
+                for (int i = 0; i < 24; ++i)
+                {
+                    const float y = gy(0.03f + static_cast<float>(i) * 0.040f);
+                    juce::Path grain;
+                    grain.startNewSubPath(gx(0.0f), y);
+                    grain.cubicTo(gx(0.14f), y + std::sin(i * 0.65f) * 3.5f,
+                                  gx(0.28f), y - std::cos(i * 0.5f) * 4.f,
+                                  gx(0.42f), y + 1.5f);
+                    g.strokePath(grain, juce::PathStrokeType(1.0f));
+                }
+                g.setColour(juce::Colours::white.withAlpha(0.40f));
+                g.strokePath(bodyPath, juce::PathStrokeType(3.5f), juce::AffineTransform::translation(0.f, 2.5f));
+                g.setColour(juce::Colour(Palette::bodyShade).withAlpha(0.35f));
+                g.strokePath(bodyPath, juce::PathStrokeType(4.5f), juce::AffineTransform::translation(0.f, -2.5f));
+            }
+
+            g.setColour(juce::Colour(Palette::bodyShade));
+            g.strokePath(bodyPath, juce::PathStrokeType(1.2f));
+        }
 
         g.setColour(juce::Colour(Palette::chromeMid));
         g.fillEllipse(gx(0.4175f) - 3.2f, gy(0.228f) - 3.8f, 6.4f, 7.6f);
@@ -1233,42 +1319,72 @@ private:
         g.drawEllipse(gx(0.4175f) - 3.2f, gy(0.228f) - 3.8f, 6.4f, 7.6f, 0.8f);
     }
 
-    void drawTortoiseshellPickguard(juce::Graphics& g) const
+    void drawPickguard(juce::Graphics& g) const
     {
         juce::Graphics::ScopedSaveState bodyClip(g);
         g.reduceClipRegion(bodyPath);
 
-        g.setColour(juce::Colour(0xfff1ebe0));
-        g.strokePath(pickguardPath, juce::PathStrokeType(2.2f));
-        g.setColour(juce::Colour(0xff380804));
-        g.fillPath(pickguardPath);
-
+        if (legacyGuitarFinish)
         {
-            juce::Graphics::ScopedSaveState pgClip(g);
-            g.reduceClipRegion(pickguardPath);
-            auto b = pickguardPath.getBounds();
-            juce::Random rng(77412);
-            for (int i = 0; i < 82; ++i)
-            {
-                const float rx = b.getX() + rng.nextFloat() * b.getWidth();
-                const float ry = b.getY() + rng.nextFloat() * b.getHeight();
-                const float rw = 7.f + rng.nextFloat() * 22.f;
-                const float rh = 5.f + rng.nextFloat() * 15.f;
-                const float pick = rng.nextFloat();
-                juce::Colour c = pick < 0.36f ? juce::Colour(0xff8a220b).withAlpha(0.58f)
-                               : (pick < 0.68f ? juce::Colour(0xffc24d12).withAlpha(0.42f)
-                                               : juce::Colour(0xff140302).withAlpha(0.68f));
-                g.setColour(c);
-                g.fillEllipse(rx - rw * 0.5f, ry - rh * 0.5f, rw, rh);
-            }
-            juce::ColourGradient gloss(juce::Colours::white.withAlpha(0.14f), b.getX(), b.getY(),
-                                       juce::Colours::transparentWhite, b.getRight(), b.getBottom(), false);
-            g.setGradientFill(gloss);
-            g.fillRect(b);
-        }
+            // Classic 3-ply Vintage White / Black / White Telecaster pickguard
+            g.setColour(juce::Colour(Palette::whitePgPly).withAlpha(0.82f));
+            g.strokePath(pickguardPath, juce::PathStrokeType(2.2f));
+            g.setColour(juce::Colour(Palette::whitePgLight));
+            g.strokePath(pickguardPath, juce::PathStrokeType(0.9f));
 
-        g.setColour(juce::Colour(0xff200503).withAlpha(0.75f));
-        g.strokePath(pickguardPath, juce::PathStrokeType(0.9f));
+            const auto b = pickguardPath.getBounds();
+            juce::ColourGradient pgGrad(juce::Colour(Palette::whitePgLight), b.getTopLeft(),
+                                        juce::Colour(Palette::whitePgShade), b.getBottomRight(), false);
+            pgGrad.addColour(0.50, juce::Colour(Palette::whitePgMid));
+            g.setGradientFill(pgGrad);
+            g.fillPath(pickguardPath);
+
+            {
+                juce::Graphics::ScopedSaveState pgClip(g);
+                g.reduceClipRegion(pickguardPath);
+                juce::ColourGradient gloss(juce::Colours::white.withAlpha(0.28f), b.getX(), b.getY(),
+                                           juce::Colours::transparentWhite, b.getRight(), b.getBottom(), false);
+                g.setGradientFill(gloss);
+                g.fillRect(b);
+            }
+
+            g.setColour(juce::Colour(0xffb5b1a6).withAlpha(0.85f));
+            g.strokePath(pickguardPath, juce::PathStrokeType(0.85f));
+        }
+        else
+        {
+            g.setColour(juce::Colour(0xfff1ebe0));
+            g.strokePath(pickguardPath, juce::PathStrokeType(2.2f));
+            g.setColour(juce::Colour(0xff380804));
+            g.fillPath(pickguardPath);
+
+            {
+                juce::Graphics::ScopedSaveState pgClip(g);
+                g.reduceClipRegion(pickguardPath);
+                auto b = pickguardPath.getBounds();
+                juce::Random rng(77412);
+                for (int i = 0; i < 82; ++i)
+                {
+                    const float rx = b.getX() + rng.nextFloat() * b.getWidth();
+                    const float ry = b.getY() + rng.nextFloat() * b.getHeight();
+                    const float rw = 7.f + rng.nextFloat() * 22.f;
+                    const float rh = 5.f + rng.nextFloat() * 15.f;
+                    const float pick = rng.nextFloat();
+                    juce::Colour c = pick < 0.36f ? juce::Colour(0xff8a220b).withAlpha(0.58f)
+                                   : (pick < 0.68f ? juce::Colour(0xffc24d12).withAlpha(0.42f)
+                                                   : juce::Colour(0xff140302).withAlpha(0.68f));
+                    g.setColour(c);
+                    g.fillEllipse(rx - rw * 0.5f, ry - rh * 0.5f, rw, rh);
+                }
+                juce::ColourGradient gloss(juce::Colours::white.withAlpha(0.14f), b.getX(), b.getY(),
+                                           juce::Colours::transparentWhite, b.getRight(), b.getBottom(), false);
+                g.setGradientFill(gloss);
+                g.fillRect(b);
+            }
+
+            g.setColour(juce::Colour(0xff200503).withAlpha(0.75f));
+            g.strokePath(pickguardPath, juce::PathStrokeType(0.9f));
+        }
 
         const std::array<juce::Point<float>, 7> screws{{
             {gx(0.220f), gy(0.268f)}, {gx(0.308f), gy(0.268f)},
@@ -1280,8 +1396,8 @@ private:
         {
             g.setColour(juce::Colour(Palette::chromeLight));
             g.fillEllipse(pt.x - 1.9f, pt.y - 1.9f, 3.8f, 3.8f);
-            g.setColour(juce::Colour(0xff525866));
-            g.drawEllipse(pt.x - 1.9f, pt.y - 1.9f, 3.8f, 3.8f, 0.6f);
+            g.setColour(juce::Colour(legacyGuitarFinish ? 0xff47505c : 0xff525866));
+            g.drawEllipse(pt.x - 1.9f, pt.y - 1.9f, 3.8f, 3.8f, 0.65f);
         }
     }
 
@@ -2924,6 +3040,7 @@ public:
         settingsContent.addAndMakeVisible(mpeMode);
         mpeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(state, "mpe", mpeMode);
         playerContent.addAndMakeVisible(modeToggle);
+        playerContent.addAndMakeVisible(guitarSelector);
         playerContent.addAndMakeVisible(panicButton);
         playerContent.addAndMakeVisible(guitarStage);
         settingsContent.addAndMakeVisible(tuningCcPage);
@@ -2968,6 +3085,7 @@ public:
         addAndMakeVisible(playerControlsButton);
         addChildComponent(backToPlayer);
 
+        modeToggle.setComponentID("markerMode");
         modeToggle.setClickingTogglesState(true);
         modeToggle.setToggleState(true, juce::dontSendNotification);
         modeToggle.getProperties().set("accentColour", static_cast<int>(Palette::amber));
@@ -2977,6 +3095,28 @@ public:
             guitarStage.setShowNoteNames(notes);
             modeToggle.setButtonText(labelModeText());
         };
+
+        guitarSelector.setComponentID("guitarModel");
+        guitarSelector.getProperties().set("guitarSwatch", true);
+        guitarSelector.getProperties().set("accentColour", static_cast<int>(Palette::cyanBodyShade));
+        if (auto* guitarParam = state.getParameter("guitarModel"))
+        {
+            guitarAttachment = std::make_unique<juce::ParameterAttachment>(
+                *guitarParam,
+                [this](float value)
+                {
+                    const bool legacy = value >= 0.5f;
+                    guitarSelector.setToggleState(legacy, juce::dontSendNotification);
+                    guitarStage.setLegacyGuitarFinish(legacy);
+                    updateGuitarSelectorTooltip();
+                    guitarSelector.repaint();
+                });
+            guitarSelector.onClick = [this]
+            {
+                guitarAttachment->setValueAsCompleteGesture(guitarSelector.getToggleState() ? 0.f : 1.f);
+            };
+            guitarAttachment->sendInitialUpdate();
+        }
 
         panicButton.getProperties().set("accentColour", static_cast<int>(Palette::rose));
         panicButton.onClick = [this] { if (panicCallback) panicCallback(); };
@@ -3011,6 +3151,7 @@ public:
     ~FacetEditor() override
     {
         stopTimer();
+        guitarAttachment.reset();
         languageAttachment.reset();
         setLookAndFeel(nullptr);
     }
@@ -3098,6 +3239,8 @@ public:
         guitarStage.setBounds(0, 0, 1172, 358);
         capoButton.setBounds(0, 366, 104, 28);
         modeToggle.setBounds(114, 366, 112, 28);
+        guitarSelector.setBounds(modeToggle.getRight() + 10, modeToggle.getY(),
+                                 modeToggle.getHeight(), modeToggle.getHeight());
         panicButton.setBounds(1106, 366, 66, 28);
         settingsPage.setBounds(14, 56, 1172, 438);
 
@@ -3146,6 +3289,7 @@ private:
         midiMode.onStateChange();
         mpeMode.onStateChange();
         modeToggle.setButtonText(labelModeText());
+        updateGuitarSelectorTooltip();
         panicButton.setButtonText(tr(language, {"PANIC", "一键消音"}));
         keyFit.setButtonText(tr(language, {"Fit", "适配"}));
 
@@ -3181,6 +3325,17 @@ private:
         playerControlsButton.setTooltip(activePage == playingControlsPage
             ? tr(language, {"Return to Player", "返回演奏页"})
             : tr(language, {"Open playing controls", "打开演奏控制"}));
+    }
+
+    void updateGuitarSelectorTooltip()
+    {
+        const bool legacy = guitarSelector.getToggleState();
+        guitarSelector.setTitle(tr(language, {"Guitar model", "吉他音色切换"}));
+        guitarSelector.setTooltip(legacy
+            ? tr(language, {"Guitar 2: Cyan Telecaster (Legacy Sustain) — Click to switch to Guitar 1 (Natural / New Sustain).",
+                            "吉他 2：青色白护板 Telecaster（旧版 Sustain）— 点击切换至吉他 1（原色 / 新版 Sustain）。"})
+            : tr(language, {"Guitar 1: Natural Telecaster (New Sustain) — Click to switch to Guitar 2 (Cyan / Legacy Sustain).",
+                            "吉他 1：原色 Telecaster（新版 Sustain）— 点击切换至吉他 2（青色白护板 / 旧版 Sustain）。"}));
     }
 
     juce::AffineTransform designTransform() const
@@ -3453,7 +3608,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> orientationAttachment, languageChoiceAttachment;
     juce::TextButton capoButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> capoAttachment;
-    juce::TextButton modeToggle, panicButton;
+    juce::TextButton modeToggle, guitarSelector, panicButton;
     juce::TextButton midiMode;
     juce::TextButton mpeMode;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> modeAttachment;
@@ -3475,6 +3630,7 @@ private:
     int activePage = 0;
     int hoveredKeyboardNote = -1;
     float hoveredKeyboardX = 0.f;
+    std::unique_ptr<juce::ParameterAttachment> guitarAttachment;
     std::unique_ptr<juce::ParameterAttachment> languageAttachment;
 };
 } // namespace guitar_ui

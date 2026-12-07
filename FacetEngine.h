@@ -10,6 +10,7 @@
 struct FacetMode { double amplitude, decay, stretch; };
 struct FacetAttack { short phase, gainDelta; }; // radians and linear gain offset, scaled by 10000
 #include "FacetModes.h"
+#include "FacetSustain.h"
 
 
 class FacetEngine
@@ -96,6 +97,8 @@ private:
         double envelope = 0;
         int remaining = 0, age = 0, segment = 0, boundary = 0;
         const short (*contour)[12] = nullptr;
+        const short (*recordedContour)[12] = nullptr;
+        double sustainModelMix = 0.;
         std::array<double, 12> contourGain{}, contourStep{};
         int contourFrame = 0, contourBoundary = 0;
         unsigned nextPluck = 0;
@@ -123,6 +126,7 @@ private:
     Articulation selected = Articulation::hostControl;
     int lockedString = -1;
     bool melodyFirst = false;
+    bool legacySustain = false;
     struct LastMelodyNote { int string = -1; uint64_t sample = 0; };
     std::array<LastMelodyNote, lastInputChannel> lastMelody{};
     uint64_t sampleClock = 0;
@@ -436,6 +440,33 @@ private:
         v.fretContact[2] += .18 * impulse;
     }
 
+    static double modelBlend(double legacy, double sustain, double mix)
+    {
+        return (1. - mix) * legacy + mix * sustain;
+    }
+
+    double pickupDelta(int s, int f, size_t h, double mix) const
+    {
+        return modelBlend(neckWeights[s][f][h], sustainNeckGain[s][f][h] - 1., mix);
+    }
+
+    static double partialFrequency(double fundamental, int s, int f, size_t h, double mix)
+    {
+        const double b = sustainStiffness[s][f], order = h + 1.;
+        return fundamental * order * modelBlend(1. + facetModes[s][std::min(f,5)][h].stretch,
+                    std::sqrt((1. + b * order * order) / (1. + b)), mix);
+    }
+
+    static double partialLoss(int s, int f, size_t h, double mix)
+    {
+        return modelBlend(fretDecay(facetModes[s][std::min(f,5)][h].decay, s, f), sustainLoss[s][f][h], mix);
+    }
+
+    static double contourValue(const Voice& v, int frame, int h)
+    {
+        return .0001 * modelBlend(v.contour[frame][h], v.recordedContour[frame][h], v.sustainModelMix);
+    }
+
     void changeFret(Voice& v, int string, int note, float velocity)
     {
         v.palmParallel = {};
@@ -447,7 +478,8 @@ private:
         const bool tapping = selected == Articulation::tapping;
         const int baseOpen = openMidi[static_cast<size_t>(string)];
         const int minPlayable = baseOpen + capoFret;
-        const int playedFret = note - baseOpen;
+        const int playedFret = std::clamp(note - baseOpen, 0, 24);
+        if (tapping) v.sustainModelMix = 0.;
         const float duration = v.transitionChannel == v.channel ? v.nextSlideMs : activeSlideMs();
         v.transitionChannel = 0;
         if (!tapping && duration > 0 && note > minPlayable && v.note > minPlayable)
@@ -461,7 +493,6 @@ private:
                 pluck(string, v.channel, note, velocity, selected);
                 return;
             }
-            const int fret = std::clamp(note - baseOpen, 0, 5);
             const double fundamental = 440 * std::exp2((note - 69) / 12.0);
             const double interval = note - (v.slideLength ? v.soundingNote : v.note);
             // Levels are relative to each string's pre-slide sustain.
@@ -484,9 +515,8 @@ private:
                 mode.colourStart = mode.slideColour;
                 mode.colourTarget = std::pow(10., (amount * (lowDb + upper * tilt) + contactDb) / 20.);
                 mode.slideStart = mode.frequency;
-                const auto& target = facetModes[string][fret][h];
-                mode.slideTarget = fundamental * (h + 1) * (1 + target.stretch);
-                mode.decay = fretDecay(target.decay, string, playedFret);
+                mode.slideTarget = partialFrequency(fundamental, string, playedFret, h, v.sustainModelMix);
+                mode.decay = partialLoss(string, playedFret, h, v.sustainModelMix);
             }
             // An interrupted gesture starts at the current contact, including mid-transfer.
             v.rubStrength = (string < 3 ? .033 : .009) * std::clamp(double(velocity), 0., 1.);
@@ -541,7 +571,7 @@ private:
             auto& old = v.outgoing[h];
             // Fold unfinished contact into the next transition on a fast trill.
             old.wave = mode.wave * (gain * (1 + pickupMix * mode.neckDelta)) + old.wave * outgoingGain;
-            mode.neckDelta = neckWeights[string][playedFret][h];
+            mode.neckDelta = pickupDelta(string, playedFret, h, v.sustainModelMix);
             old.step = mode.step;
             mode.slideColour = 1;
             outgoingSample += old.wave.imag();
@@ -560,8 +590,8 @@ private:
             mode.wave *= fingerGain;
             energyBefore += power;
             energyAfter += power * fingerGain * fingerGain;
-            mode.frequency = fundamental * harmonic * (1 + fit.stretch);
-            mode.decay = fretDecay(fit.decay, string, playedFret);
+            mode.frequency = partialFrequency(fundamental, string, playedFret, h, v.sustainModelMix);
+            mode.decay = partialLoss(string, playedFret, h, v.sustainModelMix);
             // Finger release can give the upper partials a brief accent before
             // the softer sustained spectrum emerges. Scale it with the release.
             const double high = std::clamp((mode.frequency - 1200) / 2400, 0.0, 1.0);
@@ -789,6 +819,8 @@ public:
         pickNoiseLpStep = -std::expm1(-2. * 3.141592653589793 * std::min(1250., .20 * rate) / rate);
         reset();
     }
+    void setLegacySustain(bool enabled) noexcept { legacySustain = enabled; }
+
     void setMute(float amount)
     {
         amount = std::clamp(amount, 0.f, 1.f);
@@ -1222,7 +1254,8 @@ private:
         v.envelope = 1;
         v.remaining = static_cast<int>(rate * 20);
         const int playedFret = note - openMidi[string];
-        const int fret = std::min(playedFret, 5);
+        const int sustainFret = std::clamp(playedFret, 0, 24);
+        const int fret = std::min(sustainFret, 5);
         const double upperGain = std::pow(10., response[string].brightness * fittedDistance(playedFret) / 20.);
 
         // Break the deterministic 4-step round-robin cycle and add alternate-picking direction.
@@ -1241,11 +1274,17 @@ private:
         const double rOnset = nextSignedRandom(v.pluckRandom);
         const int attackOffset = 1 + static_cast<int>(std::floor((rAttack + 1.0) * 1.5)) % 3;
         v.lastAttackIndex = static_cast<uint8_t>((v.lastAttackIndex + attackOffset) & 3);
-        const auto& attack = facetAttacks[string][fret][v.lastAttackIndex];
         ++v.nextPluck;
 
         const double muteDepth = effectiveMuteDepth(v);
         const double velNorm = std::clamp(static_cast<double>(velocity), 0.05, 1.0);
+        const double palmBlend = std::min(1., muteDepth / .68);
+        // Guitar 1 (default) uses the recorded Sustain model. Guitar 2 uses legacy Sustain.
+        // Both share the articulation and performance engine, including full Palm Mute and Tapping.
+        const double mix = legacySustain || articulation == Articulation::tapping ? 0. : 1. - palmBlend;
+        v.sustainModelMix = mix;
+        const auto& attack = facetAttacks[string][fret][v.lastAttackIndex];
+        const auto& recorded = sustainAttack[string][fret][v.lastAttackIndex];
         const double velOpen = std::clamp((velNorm - 0.30) / 0.70, 0.0, 1.0);
         const double strokeSign = v.upstroke ? 1.0 : -1.0;
 
@@ -1268,10 +1307,12 @@ private:
         v.age = v.segment = 0;
         v.boundary = static_cast<int>(std::lround(facetEnvelopeTimes[0] * rate));
         v.contour = facetContours[string][fret];
+        v.recordedContour = sustainContour[string][fret];
+        if (mix == 1.) v.boundary = -1;
         v.contourFrame = 0;
         v.contourBoundary = static_cast<int>(std::lround(rate * facetContourTimes[0]));
         v.contourStep.fill(0);
-        for (int h = 0; h < 12; ++h) v.contourGain[h] = v.contour[0][h] * .0001;
+        for (int h = 0; h < 12; ++h) v.contourGain[h] = contourValue(v, 0, h);
         v.gains = facetEnvelopeGains[string][fret];
         v.sustainGain = 1;
         v.gainStep = 0;
@@ -1304,7 +1345,6 @@ private:
         // Physical pick-point comb shift (radians per harmonic) for organic per-pluck variation.
         const double combShift = (0.075 + 0.105 * muteDepth) * rPos + (0.045 + 0.040 * muteDepth) * strokeSign;
         const double combDepth = 0.10 + 0.18 * muteDepth;
-        const double palmBlend = std::min(1., muteDepth / .68);
         const double basePhaseShift = muteDepth * (1.12 * rPos + .34 * strokeSign);
         const double phaseJitterScale = 0.08 + 0.30 * muteDepth;
 
@@ -1314,9 +1354,10 @@ private:
             const auto& fit = facetModes[string][fret][h];
             auto& mode = v.modes[h];
             mode.slideColour = 1;
-            mode.frequency = fundamental * (h + 1) * (1 + fit.stretch);
-            mode.decay = fretDecay(fit.decay, string, playedFret);
-            mode.neckDelta = neckWeights[string][playedFret][h];
+            mode.frequency = partialFrequency(fundamental, string, sustainFret, h, mix);
+            mode.decay = partialLoss(string, sustainFret, h, mix);
+            mode.neckDelta = pickupDelta(string, sustainFret, h, mix);
+            const double baseAmplitude = modelBlend(fit.amplitude, sustainAmplitude[string][sustainFret][h], mix);
             if (tapping)
             {
                 mode.wave = fit.amplitude * velocity * tapProfile(h, velocity);
@@ -1325,8 +1366,9 @@ private:
             }
             const double highPartial = static_cast<double>(h) / (h + 5.);
             const double spectralTilt = 3. * pickColour * highPartial;
-            double amplitude = (h >= 3 ? upperGain : 1.) * fit.amplitude
-                * std::exp(facetVelocitySlopes[string][h] * logVelocity + spectralTilt);
+            const double velocityLog = logVelocity - mix * std::log(83. / 127.);
+            double amplitude = (h >= 3 ? modelBlend(upperGain, 1., mix) : 1.) * baseAmplitude
+                * std::exp(facetVelocitySlopes[string][h] * velocityLog + spectralTilt);
             // Pick-point comb micro-variation + subtle upstroke brightness tilt.
             const double comb = 1.0 + combDepth * std::cos(static_cast<double>(h + 1) * combShift + 0.6 * rAttack);
             const double strokeTilt = 1.0 + strokeSign * (0.04 + 0.06 * muteDepth) * (highPartial - 0.35);
@@ -1342,11 +1384,13 @@ private:
                 amplitude += palmBlend * (body * comb * strokeTilt - amplitude);
             }
 
-            referencePower += fit.amplitude * fit.amplitude;
+            referencePower += baseAmplitude * baseAmplitude;
             shapedPower += amplitude * amplitude;
             const double phaseJitter = basePhaseShift + phaseJitterScale * (0.25 + 0.75 * highPartial) * nextSignedRandom(v.pluckRandom);
-            mode.wave = std::polar(amplitude, attack[h].phase * .0001 + phaseJitter);
-            double attackDelta = attack[h].gainDelta * .0001 + .4 * pickColour * highPartial;
+            const double phase = attack[h].phase * .0001;
+            const double phaseDistance = std::remainder(recorded[h].phase * .0001 - phase, 6.283185307179586);
+            mode.wave = std::polar(amplitude, phase + mix * phaseDistance + phaseJitter);
+            double attackDelta = modelBlend(attack[h].gainDelta, recorded[h].gainDelta, mix) * .0001 + .4 * pickColour * highPartial;
             if (muteDepth > 0.)
             {
                 // Release the picked mid harmonics into the palm-loaded body.
@@ -1522,7 +1566,8 @@ public:
                             * (1. + crossing * mode.crossingLift);
                         mode.wave *= std::exp(-contactLoss * partialWeight) * (colour / mode.slideColour);
                         mode.slideColour = colour;
-                        mode.neckDelta = neckWeights[s][lo][h] + (fret - lo) * (neckWeights[s][hi][h] - neckWeights[s][lo][h]);
+                        const double startGain = pickupDelta(s, lo, h, v.sustainModelMix);
+                        mode.neckDelta = startGain + (fret - lo) * (pickupDelta(s, hi, h, v.sustainModelMix) - startGain);
                         mode.frequency = pitchRatio * (mode.slideStart + t * (mode.slideTarget / fullRatio - mode.slideStart));
                     }
                     if (v.slideAge == v.slideLength) v.slideLength = 0;
@@ -1535,12 +1580,12 @@ public:
             {
                 ++v.contourFrame;
                 for (int h = 0; h < 12; ++h)
-                    v.contourGain[h] = v.contour[v.contourFrame-1][h] * .0001;
+                    v.contourGain[h] = contourValue(v, v.contourFrame-1, h);
                 if (v.contourFrame < static_cast<int>(std::size(facetContourTimes)))
                 {
                     v.contourBoundary = static_cast<int>(std::lround(rate * facetContourTimes[v.contourFrame]));
                     for (int h = 0; h < 12; ++h)
-                        v.contourStep[h] = (v.contour[v.contourFrame][h] * .0001 - v.contourGain[h])
+                        v.contourStep[h] = (contourValue(v, v.contourFrame, h) - v.contourGain[h])
                                            / (v.contourBoundary - v.age);
                 }
                 else v.contourStep.fill(0);
@@ -1571,11 +1616,11 @@ public:
             }
             if (v.age == v.boundary)
             {
-                v.sustainGain = v.gains[v.segment];
+                v.sustainGain = modelBlend(v.gains[v.segment], 1., v.sustainModelMix);
                 if (++v.segment < static_cast<int>(sizeof(facetEnvelopeTimes) / sizeof(facetEnvelopeTimes[0])))
                 {
                     v.boundary = static_cast<int>(std::lround(facetEnvelopeTimes[v.segment] * rate));
-                    v.gainStep = (v.gains[v.segment] - v.sustainGain) / (v.boundary - v.age);
+                    v.gainStep = (modelBlend(v.gains[v.segment], 1., v.sustainModelMix) - v.sustainGain) / (v.boundary - v.age);
                 }
                 else v.gainStep = 0;
             }

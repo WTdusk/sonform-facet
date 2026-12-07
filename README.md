@@ -7,7 +7,7 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 默认调弦从六弦到一弦为 **F1–A1–C2–G2–C3–E3（FACGCE）**，每根弦支持空弦至 24 品。
 音名采用 Kontakt 的八度标法（中央 C 为 C3，MIDI 60）。
 
-[下载 0.4.5 Windows x64 安装包](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.5/SONFORM-Facet-0.4.5-Windows-x64-Setup.exe) · [发布页与便携 ZIP](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.5) · [版本说明](RELEASE.md) · [源码许可](LICENSE.md)
+[下载 0.4.6 Windows x64 安装包](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.6/SONFORM-Facet-0.4.6-Windows-x64-Setup.exe) · [发布页](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.6) · [版本说明](RELEASE.md) · [源码许可](LICENSE.md)
 
 ## 安装与上手
 
@@ -15,14 +15,16 @@ SONFORM Facet 是 **WTdusk** 开发的六弦物理建模电吉他音源，提供
 
 - **VST3**：安装后在宿主中重新扫描插件，在乐器轨道加载 **SONFORM: Facet**。
 - **独立版**：启动 `SONFORM Facet.exe`，在 Settings 中选择音频设备和 MIDI 输入，也可直接用界面指板或屏幕键盘试听。
-- **手动安装**：从发布页下载并完整解压便携 ZIP，将整个 `SONFORM Facet.vst3` 目录包复制到宿主的 VST3 目录，或直接运行独立版 EXE。
 
 ## 界面与演奏
 
-![SONFORM Facet 默认 PLAYER 演奏界面 / Default PLAYER view](docs/images/sonform-facet.png)
+![SONFORM Facet 默认 PLAYER 演奏界面（第 1 把琴：原色漆面 + 玳瑁护板）/ Default PLAYER view (Guitar 1)](docs/images/sonform-facet.png)
+
+![SONFORM Facet 第 2 把琴（青色实色漆面 + 白色护板）/ Guitar 2 (Plain cyan finish + white pickguard)](docs/images/sonform-facet-guitar2.png)
 
 界面分为 **PLAYER** 与 **SETTINGS** 两个主页面，点击 **PLAYER** 页右上角齿轮可进入演奏控制子页（**Playing controls**）：
 
+- **两把吉他自由切换**：点击演奏页「标记: 音名」右侧的双色漆面小方块（支持 DAW `guitarModel` 自动化与工程保存），可在 **第 1 把琴**（默认，原色漆面 + 玳瑁护板，采用 0.4.6 全 25 品重构 Sustain 物理建模）与 **第 2 把琴**（青色实色漆面 + 白色护板，保留 0.4.5 温润长延音 Sustain 风味）之间一键切换；其余演奏法共用同一套引擎。
 - **延音、闷音与点弦**：在 **Playing controls → ARTICULATION & LEGATO** 选择，或发送默认键位 **MIDI 26（Sustain）**、**27（Palm mute）**、**28（Tapping）**。切换从下一次拨弦或同弦换品生效，已响起的长音继续保留。点弦力度控制指尖敲击强弱与高次泛音，在专用弦通道按住低音再反复按下、松开高音即可点弦与勾回。
 - **品丝建模与滑弦音色**：Facet 对品丝与弦的物理接触进行了独立建模——不同品位会按实际有效弦长与品位响应改变高频亮度、后期衰减与击勾电平；连奏滑弦（**Legato slide**，默认 **MIDI 25**，面板可调 **40–320 ms**，通过 MIDI 25 或 C#-1 触发时力度越大滑动越快）会沿用起始拨弦的余振，在过品时根据当前弦余振与滑移速度触发**品冠接触瞬态**（上滑截断旧弦段与下滑露出新品冠的支撑切换响应，及短暂的接触阻尼），并结合各弦上下滑的频谱倾斜与光面弦滑动接触泛音抑制，抵达目标品后自然衰减。旧工程 MIDI 14–18 和 120 均映射至同一连奏滑弦模式。
 - **同弦击弦与勾弦**：在通道 2–7 指定一根弦并重叠两个不同音高，上行触发击弦，下行触发勾弦；松开高音回落低音时支持 MIDI Note Off 力度（未提供时按高音按键力度的 45% 估算）。
@@ -92,18 +94,19 @@ SONFORM Facet is a physically modeled six-string electric guitar instrument by *
 Default tuning is **F1–A1–C2–G2–C3–E3 (FACGCE)** from low to high, with open through 24 frets per string.
 Note names follow the Kontakt octave convention (middle C is C3, MIDI 60).
 
-[Download 0.4.5 Windows x64 Installer](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.5/SONFORM-Facet-0.4.5-Windows-x64-Setup.exe) · [Release & Portable ZIP](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.5) · [Release Notes](RELEASE.md#english)
+[Download 0.4.6 Windows x64 Installer](https://github.com/WTdusk/sonform-facet/releases/download/v0.4.6/SONFORM-Facet-0.4.6-Windows-x64-Setup.exe) · [Release Page](https://github.com/WTdusk/sonform-facet/releases/tag/v0.4.6) · [Release Notes](RELEASE.md#english)
 
 ### Install and play
 
 - **Installer**: Run the Windows x64 setup wizard, choose **VST3**, **Standalone**, or both, and set the destination folder for each component.
-- **VST3**: Rescan plug-ins in your DAW and load **SONFORM: Facet** on an instrument track. For manual installation, extract the portable ZIP and copy the entire `SONFORM Facet.vst3` bundle to your DAW’s VST3 folder.
+- **VST3**: Rescan plug-ins in your DAW and load **SONFORM: Facet** on an instrument track.
 - **Standalone**: Launch `SONFORM Facet.exe`, select your audio device and MIDI input in Settings, or play directly on the fretboard and on-screen keyboard.
 
 ### Interface & Performance
 
 The UI is organized into **PLAYER** and **SETTINGS**, with a gear button on the **PLAYER** view opening **Playing controls**:
 
+- **Two Selectable Guitars**: Click the dual-tone finish swatch tile next to `LABELS: NOTE` on the Player page (synced with the automatable `guitarModel` parameter) to switch between **Guitar 1** (default, natural finish + tortoiseshell pickguard, using the rebuilt 0.4.6 25-fret Sustain physical model) and **Guitar 2** (plain cyan solid finish + 3-ply white pickguard, preserving the legacy 0.4.5 Sustain tone). All other articulations share the exact same engine.
 - **Articulations**: Switch between **Sustain** (MIDI 26), **Palm mute** (MIDI 27), and **Tapping** (MIDI 28). Changes apply to the next pluck or fret change while ringing notes continue naturally.
 - **Fret Modeling & Slide Tone**: Facet models per-fret acoustic response (brightness, late decay, and hammer/pull levels) alongside physical fret-crown contact during slides. **Legato slide** (default MIDI 25, 40–320 ms in the panel; velocity controls speed via MIDI 25 or C#-1) carries the initial pluck’s vibration through the shift, exciting dynamic fret-contact transients when crossing crowns (both upward interception and downward release onto newly exposed crowns, with brief contact damping), combined with per-string directional spectral tilt and plain-string partial damping. Legacy MIDI notes 14–18 and 120 map to the same mode.
 - **Hold Legato Keys**: Hold **C-1 (MIDI 12)** for temporary hammer-on/pull-off or **C#-1 (MIDI 13)** for temporary legato slide (last pressed wins; releasing restores your base mode). In Strum mode, C-1 and C#-1 trigger 4–1 downstrokes and upstrokes.

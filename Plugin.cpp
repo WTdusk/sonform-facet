@@ -64,6 +64,9 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
             tr(language, guitarOrientation), juce::StringArray{tr(language, headstockLeft), tr(language, headstockRight)}, 0));
         layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("uiLanguage", 1),
             juce::String::fromUTF8("界面语言"), languages(), static_cast<int>(Language::zh)));
+        layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID("guitarModel", 1),
+            tr(language, {"Guitar", "吉他"}),
+            juce::StringArray{tr(language, {"Guitar 1", "第 1 把琴"}), tr(language, {"Guitar 2", "第 2 把琴"})}, 0));
         return layout;
     }
 
@@ -84,6 +87,7 @@ class FacetProcessor final : public juce::AudioProcessor, private juce::AsyncUpd
     std::atomic<float>* mpeBendRange = state.getRawParameterValue("mpeBendRange");
     std::atomic<float>* mpeByString = state.getRawParameterValue("mpeByString");
     std::atomic<float>* stringIntent = state.getRawParameterValue("stringIntent");
+    std::atomic<float>* guitarModel = state.getRawParameterValue("guitarModel");
     bool guitarMode = false, lowStringFirst = false;
     bool mpeMode = false, mpeStringMode = false;
     FacetMpe mpe;
@@ -390,6 +394,19 @@ public:
         }
     }
     const juce::String getName() const override { return JucePlugin_Name; }
+    int getGuitarModel() const noexcept
+    {
+        return static_cast<int>(guitarModel->load(std::memory_order_relaxed));
+    }
+    void setGuitarModel(int index)
+    {
+        auto& parameter = *state.getParameter("guitarModel");
+        const float value = parameter.convertTo0to1(static_cast<float>(std::clamp(index, 0, 1)));
+        if (parameter.getValue() == value) return;
+        parameter.beginChangeGesture();
+        parameter.setValueNotifyingHost(value);
+        parameter.endChangeGesture();
+    }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
@@ -495,6 +512,7 @@ public:
         }
         guitar.setStrum(newStrum, strumTime->load(), static_cast<int>(strumRange->load()));
         guitar.setMute(muteVal);
+        guitar.setLegacySustain(getGuitarModel() == 1);
         const float hostSlideMs = slideTime->load(std::memory_order_relaxed);
         if (hostSlideMs != lastHostSlideMs && guitar.baseLegatoMode() >= 2)
             guitar.setLegatoMode(guitar.baseLegatoMode(), hostSlideMs);
@@ -766,7 +784,7 @@ public:
                     backfill(id);
                 keyswitchMap.restore(restored.getProperty("facetKeyswitchNotes").toString());
                 restored.removeProperty("facetKeyswitchNotes", nullptr);
-                for (const auto* id : {"strum", "strumTime", "stringIntent", "strumRange", "mpe", "mpeBendRange", "mpeByString", "guitarOrientation", "uiLanguage"})
+                for (const auto* id : {"strum", "strumTime", "stringIntent", "strumRange", "mpe", "mpeBendRange", "mpeByString", "guitarOrientation", "uiLanguage", "guitarModel"})
                     backfill(id);
                 const juce::ScopedLock lock(stateRecallLock);
                 pendingHandPos.store(0, std::memory_order_relaxed);
