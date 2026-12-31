@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 // Entries are indexed by the engine's LegatoMode (also used in UI telemetry).
